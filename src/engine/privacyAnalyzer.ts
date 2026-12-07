@@ -212,7 +212,7 @@ function detectRawSensitiveValues(text: string): { triggered: boolean; notice: s
     return {
       triggered: true,
       notice:
-        'Safety Guardrail: Numeric sequences resembling real IDs, phone numbers, or payment numbers were detected in your input. TrustLens does NOT store or transmit raw sensitive values—only field category keywords are analyzed. Avoid pasting real personal numbers.',
+        'Safety notice: A number resembling an ID, phone number, or payment number was detected. This check does not redact the text: the raw input remains in the workspace saved to browser localStorage, which TrustLens does not encrypt. Privacy analysis runs locally and is not sent through the evidence retrieval API. Avoid entering real personal numbers.'
     };
   }
 

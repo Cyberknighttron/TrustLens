@@ -108,9 +108,9 @@ export function Sidebar({
       </div>
 
       <div className="border-t border-slate-800/80 pt-4 px-2 space-y-2">
-        <p className="text-xs font-medium text-slate-300">Local Prototype Mode</p>
+        <p className="text-xs font-medium text-slate-300">Data Handling</p>
         <p className="text-xs leading-relaxed text-slate-400">
-          Rule-based evaluation runs strictly in your browser. No external APIs or personal data storage.
+          Workspace inputs and results are saved in browser localStorage, which TrustLens does not encrypt. Claim text and subclaims go to the app backend; derived search terms are sent to Wikipedia and DuckDuckGo. Privacy text is analyzed locally and is not sent through that API. Avoid confidential information unless you accept this handling.
         </p>
       </div>
     </div>

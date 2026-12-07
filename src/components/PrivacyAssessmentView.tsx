@@ -82,11 +82,15 @@ export function PrivacyAssessmentView({
               data categories and evaluate exposure using transparent scoring rules.
             </p>
           </div>
-          <div className="flex items-center gap-1.5 text-xs text-emerald-300 font-medium shrink-0">
+          <div className="flex items-center gap-1.5 text-xs text-blue-200 font-medium shrink-0">
             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>No personal values stored</span>
+            <span>Analyzed locally · input saved in localStorage</span>
           </div>
         </div>
+
+        <p className="mt-4 rounded-lg border border-blue-500/25 bg-blue-500/5 px-3.5 py-3 text-xs leading-relaxed text-slate-300">
+          Privacy policy and form text is analyzed locally in this browser and is not sent through the evidence retrieval API. The raw input and analysis results are saved in this workspace&apos;s browser localStorage; TrustLens does not encrypt that storage. Avoid submitting confidential information unless you understand this handling.
+        </p>
 
         {/* Presets */}
         <div className="mt-5">

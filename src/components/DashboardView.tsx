@@ -108,7 +108,7 @@ export function DashboardView({
           <p className="mt-2 font-mono text-3xl font-semibold text-slate-100 tabular-nums">
             {totalAnalyses}
           </p>
-          <p className="mt-1 text-xs text-slate-400">Completed local evaluation runs</p>
+          <p className="mt-1 text-xs text-slate-400">Analyses completed in this workspace</p>
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-[#111A2E] p-5">

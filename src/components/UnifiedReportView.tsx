@@ -138,6 +138,12 @@ export function UnifiedReportView({
             from built-in DEMO DATA sample records. What-If simulations do not guarantee external
             organizational behavior.
           </p>
+          <p className="mt-2 text-xs leading-relaxed text-slate-400 print-muted">
+            Data handling: Workspace inputs and results are saved in browser localStorage, which
+            TrustLens does not encrypt. Claim text and subclaims are sent to the app backend, and
+            derived search terms go to Wikipedia and DuckDuckGo. Privacy policy/form text is
+            analyzed locally and is not sent through the evidence retrieval API.
+          </p>
         </section>
 
         {/* 1. Claim Verification & Evidence Summary */}

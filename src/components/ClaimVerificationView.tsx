@@ -205,8 +205,8 @@ export function ClaimVerificationView({
               placeholder="Enter a factual claim to retrieve public evidence (e.g. HTTPS encrypts browser traffic using TLS) or paste a DEMO DATA scenario..."
               className="w-full rounded-lg border border-slate-700 bg-[#0B1120] px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
-            <p className="mt-1.5 text-[11px] text-slate-400">
-              Live mode retrieves public Wikipedia &amp; DuckDuckGo summaries for claim keywords (it does not crawl arbitrary live web pages). Search snippets provide contextual evidence only and do not independently prove a claim.
+            <p className="mt-1.5 rounded-lg border border-blue-500/25 bg-blue-500/5 px-3 py-2.5 text-[11px] leading-relaxed text-slate-300">
+              Claim text and decomposed subclaims are sent to the TrustLens backend for evidence retrieval. The backend derives search terms and sends them to Wikipedia and DuckDuckGo; it does not crawl the submitted page. Search summaries provide context, not proof. Inputs and results are saved in browser localStorage, which TrustLens does not encrypt. Avoid confidential information unless you understand this handling.
             </p>
           </div>
 
