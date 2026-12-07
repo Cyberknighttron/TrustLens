@@ -139,10 +139,12 @@ export function UnifiedReportView({
             organizational behavior.
           </p>
           <p className="mt-2 text-xs leading-relaxed text-slate-400 print-muted">
-            Data handling: Workspace inputs and results are saved in browser localStorage, which
-            TrustLens does not encrypt. Claim text and subclaims are sent to the app backend, and
-            derived search terms go to Wikipedia and DuckDuckGo. Privacy policy/form text is
-            analyzed locally and is not sent through the evidence retrieval API.
+            Data handling: Active raw input buffers are held in app memory and are not saved by
+            workspace autosave. Claim analysis results and saved reports may still retain claim text
+            in browser localStorage, which TrustLens does not encrypt. Claim text and subclaims are
+            sent to the app backend, and derived search terms go to Wikipedia and DuckDuckGo. Privacy
+            policy/form text is analyzed locally and is not sent through the evidence retrieval API;
+            derived privacy results remain saved locally.
           </p>
         </section>
 

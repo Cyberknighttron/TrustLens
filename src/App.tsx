@@ -13,6 +13,8 @@ import { analyzePrivacyText } from './engine/privacyAnalyzer';
 import { buildUnifiedReport } from './engine/reportBuilder';
 import { runWhatIfScenarios } from './engine/whatIfEngine';
 import { isDemoContentText } from './workspace/store';
+import { emptySessionInputs, updateSessionInput } from './workspace/sessionInputs';
+import type { SessionInputField } from './workspace/sessionInputs';
 import {
   AppMode,
   DEMO_WORKSPACE_KEY,
@@ -134,8 +136,7 @@ function createInitialDemoBundle(): WorkspaceState {
   ];
 
   return {
-    claimInput: SCHOLARSHIP_DEMO_SCENARIO.claimText,
-    privacyInput: SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText,
+    ...emptyWorkspace(),
     claimResult: scholarshipClaim,
     privacyResult: scholarshipPrivacy,
     selectedCategories: scholarshipPrivacy.detectedCategories.map((c) => c.categoryId),
@@ -184,6 +185,7 @@ export default function App() {
     hasStoredWorkspace(DEMO_WORKSPACE_KEY) ? loadWorkspace(DEMO_WORKSPACE_KEY) : null
   );
 
+  const [sessionInputs, setSessionInputs] = useState(emptySessionInputs);
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [archivedReport, setArchivedReport] = useState<UnifiedTrustLensReport | null>(null);
@@ -228,9 +230,12 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [confirmingReset]);
 
+  const claimInput = sessionInputs[mode].claim;
+  const privacyInput = sessionInputs[mode].privacy;
+  const setSessionInput = (field: SessionInputField, value: string) => {
+    setSessionInputs((prev) => updateSessionInput(prev, mode, field, value));
+  };
   const {
-    claimInput,
-    privacyInput,
     claimResult,
     privacyResult,
     selectedCategories,
@@ -346,7 +351,8 @@ export default function App() {
   };
 
   const handleClearClaim = () => {
-    updateWorkspace({ claimInput: '', claimResult: null });
+    setSessionInput('claim', '');
+    updateWorkspace({ claimResult: null });
     setArchivedReport(null);
   };
 
@@ -379,7 +385,8 @@ export default function App() {
   };
 
   const handleClearPrivacy = () => {
-    updateWorkspace({ privacyInput: '', privacyResult: null, selectedCategories: [] });
+    setSessionInput('privacy', '');
+    updateWorkspace({ privacyResult: null, selectedCategories: [] });
     setArchivedReport(null);
   };
 
@@ -432,10 +439,15 @@ export default function App() {
       report,
     };
     const demoBase = demoWorkspace ?? createInitialDemoBundle();
+    setSessionInputs((prev) => ({
+      ...prev,
+      demo: {
+        claim: SCHOLARSHIP_DEMO_SCENARIO.claimText,
+        privacy: SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText,
+      },
+    }));
     setDemoWorkspace({
       ...demoBase,
-      claimInput: SCHOLARSHIP_DEMO_SCENARIO.claimText,
-      privacyInput: SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText,
       claimResult: claimRes,
       privacyResult: privacyRes,
       selectedCategories: detectedIds,
@@ -452,6 +464,13 @@ export default function App() {
     const fresh = createInitialDemoBundle();
     // Reset regenerates only the demo workspace; the real workspace is untouched.
     setDemoWorkspace(fresh);
+    setSessionInputs((prev) => ({
+      ...prev,
+      demo: {
+        claim: SCHOLARSHIP_DEMO_SCENARIO.claimText,
+        privacy: SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText,
+      },
+    }));
     setArchivedReport(null);
     setConfirmingReset(false);
     setActiveSection('dashboard');
@@ -459,7 +478,16 @@ export default function App() {
   };
 
   const handleEnterDemoMode = () => {
-    if (!demoWorkspace) setDemoWorkspace(createInitialDemoBundle());
+    if (!demoWorkspace) {
+      setDemoWorkspace(createInitialDemoBundle());
+      setSessionInputs((prev) => ({
+        ...prev,
+        demo: {
+          claim: SCHOLARSHIP_DEMO_SCENARIO.claimText,
+          privacy: SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText,
+        },
+      }));
+    }
     setMode('demo');
     setArchivedReport(null);
     setActiveSection('dashboard');
@@ -685,7 +713,7 @@ export default function App() {
             {activeSection === 'claim' && (
               <ClaimVerificationView
                 inputValue={claimInput}
-                onChangeInput={(v) => updateWorkspace({ claimInput: v })}
+                onChangeInput={(v) => setSessionInput('claim', v)}
                 result={claimResult}
                 onAnalyzeClaim={handleAnalyzeClaim}
                 onClearClaim={handleClearClaim}
@@ -700,7 +728,7 @@ export default function App() {
             {activeSection === 'privacy' && (
               <PrivacyAssessmentView
                 inputValue={privacyInput}
-                onChangeInput={(v) => updateWorkspace({ privacyInput: v })}
+                onChangeInput={(v) => setSessionInput('privacy', v)}
                 result={privacyResult}
                 onAnalyzePrivacy={handleAnalyzePrivacy}
                 onClearPrivacy={handleClearPrivacy}

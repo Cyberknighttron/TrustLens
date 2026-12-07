@@ -206,6 +206,23 @@ describe('workspace persistence', () => {
     expect(loaded.selectedCategories).toEqual(['email']);
   });
 
+  it('keeps legacy raw fields and historical report content readable', () => {
+    const historical = makeRecord('historical', false, 'Legacy claim text');
+    const legacy = {
+      ...emptyWorkspace(),
+      claimInput: 'Previously stored claim buffer',
+      privacyInput: 'Previously stored policy buffer',
+      history: [historical],
+    };
+    store.setItem(REAL_WORKSPACE_KEY, JSON.stringify(legacy));
+
+    const loaded = loadWorkspace(REAL_WORKSPACE_KEY, store);
+    expect(loaded.claimInput).toBe(legacy.claimInput);
+    expect(loaded.privacyInput).toBe(legacy.privacyInput);
+    expect(loaded.history[0].report.claimAnalysis?.input).toBe('Legacy claim text');
+    expect(loaded.history[0]).toEqual(historical);
+  });
+
   it('keeps the two workspace keys independent', () => {
     saveWorkspace(REAL_WORKSPACE_KEY, { ...emptyWorkspace(), claimInput: 'real' }, store);
     saveWorkspace(DEMO_WORKSPACE_KEY, { ...emptyWorkspace(), claimInput: 'demo' }, store);

@@ -84,12 +84,12 @@ export function PrivacyAssessmentView({
           </div>
           <div className="flex items-center gap-1.5 text-xs text-blue-200 font-medium shrink-0">
             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Analyzed locally · input saved in localStorage</span>
+            <span>Analyzed locally · input held for this session</span>
           </div>
         </div>
 
         <p className="mt-4 rounded-lg border border-blue-500/25 bg-blue-500/5 px-3.5 py-3 text-xs leading-relaxed text-slate-300">
-          Privacy policy and form text is analyzed locally in this browser and is not sent through the evidence retrieval API. The raw input and analysis results are saved in this workspace&apos;s browser localStorage; TrustLens does not encrypt that storage. Avoid submitting confidential information unless you understand this handling.
+          Privacy policy and form text is analyzed locally in this browser and is not sent through the evidence retrieval API. The active raw input buffer is held in app memory and is not saved by workspace autosave; it will not be restored after a page reload. Derived analysis results remain saved in this workspace&apos;s browser localStorage, which TrustLens does not encrypt. Avoid submitting confidential information unless you understand this handling.
         </p>
 
         {/* Presets */}
