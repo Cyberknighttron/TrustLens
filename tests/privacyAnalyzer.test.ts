@@ -97,10 +97,15 @@ describe('privacy risk scoring', () => {
 });
 
 describe('redaction guardrail', () => {
-  it('triggers on SSN-like patterns without storing them', () => {
-    const result = analyzePrivacyText('SSN: 123-45-6789');
+  it('detects SSN-like patterns and displays an honest storage warning', () => {
+    const ssn = '123-45-6789';
+    const result = analyzePrivacyText(`SSN: ${ssn}`);
     expect(result.redactionTriggered).toBe(true);
-    expect(result.redactionNotice).toMatch(/does NOT store/i);
+    expect(result.redactionNotice).toMatch(/does not redact/i);
+    expect(result.redactionNotice).toMatch(/raw input remains.*localStorage/i);
+    expect(result.redactionNotice).toMatch(/TrustLens does not encrypt/i);
+    expect(result.redactionNotice).toMatch(/privacy analysis runs locally/i);
+    expect(result.redactionNotice).not.toContain(ssn);
   });
 
   it('triggers on card-like 13-16 digit sequences', () => {
