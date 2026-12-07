@@ -67,6 +67,17 @@ function makeRecord(id: string, isDemo: boolean, claimInput = 'user claim'): Ana
   };
 }
 
+function makeLegacyRecord(id: string, title: string, claimInput: string): AnalysisHistoryRecord {
+  const record = makeRecord(id, false, claimInput);
+  record.title = title;
+  record.report.title = title;
+  record.report.claimAnalysis!.sourceMode = 'Live Evidence Retrieval';
+  delete (record as Partial<AnalysisHistoryRecord>).provenance;
+  delete (record.report as Partial<AnalysisHistoryRecord['report']>).provenance;
+  delete (record.report.claimAnalysis as Partial<NonNullable<AnalysisHistoryRecord['report']['claimAnalysis']>>).provenance;
+  return record;
+}
+
 let store: MemStorage;
 
 beforeEach(() => {
@@ -80,10 +91,13 @@ describe('demo record classification', () => {
   });
 
   it('catches unflagged demo content via the fictional demo domain or marker', () => {
-    const unflagged = makeRecord('a', false, 'MeritBridge at demo-meritbridge-scholarship.example');
+    const unflagged = makeLegacyRecord(
+      'a',
+      'a',
+      'MeritBridge at demo-meritbridge-scholarship.example'
+    );
     expect(isDemoRecord(unflagged)).toBe(true);
-    const marked = makeRecord('b', false, 'sample scenario');
-    marked.title = 'Fictional Portal Assessment (DEMO DATA)';
+    const marked = makeLegacyRecord('b', 'Fictional Portal Assessment (DEMO DATA)', 'sample scenario');
     expect(isDemoRecord(marked)).toBe(true);
   });
 
