@@ -10,6 +10,7 @@ function makeClaim(verdict: ClaimAnalysisResult['verdict']): ClaimAnalysisResult
     verdict,
     uncertainty: 'INFERRED',
     evidenceMatchStatus: 'INFERRED',
+    provenance: 'real_user',
     sourceMode: 'Live Evidence Retrieval',
     retrievalStatus: 'test',
     explanation: 'test',

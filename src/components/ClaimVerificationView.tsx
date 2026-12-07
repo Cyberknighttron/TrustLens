@@ -321,9 +321,11 @@ export function ClaimVerificationView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              {result.sourceMode !== 'Live Evidence Retrieval' && (
+              {result.provenance === 'demo' && (
                 <span className="tl-badge tl-badge-inferred font-medium">
-                  Demo dataset match — not real-world fact verification
+                  {result.sourceMode === 'Demo Fallback Dataset'
+                    ? 'Live retrieval unavailable · fictional demo evidence used'
+                    : 'Demo dataset match — not real-world fact verification'}
                 </span>
               )}
               <VerdictIndicator verdict={result.verdict} prefix="Claim Verdict" />

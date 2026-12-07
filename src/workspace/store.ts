@@ -4,6 +4,11 @@ import type {
   DataCategoryId,
   PrivacyAnalysisResult,
 } from '../types/trustlens';
+import {
+  inferLegacyProvenance,
+  withClaimProvenance,
+  withRecordProvenance,
+} from '../types/trustlens';
 
 export type AppMode = 'real' | 'demo';
 
@@ -15,12 +20,9 @@ export interface WorkspaceState {
   selectedCategories: DataCategoryId[];
   hasDeletionDisclosed: boolean;
   history: AnalysisHistoryRecord[];
+  preservedHistoryEntries?: unknown[];
 }
 
-/**
- * The legacy key keeps its name so existing user data is migrated in place:
- * it now holds the Real Analysis workspace only.
- */
 export const REAL_WORKSPACE_KEY = 'trustlens_prototype_state_v4';
 export const DEMO_WORKSPACE_KEY = 'trustlens_demo_state_v1';
 
@@ -33,6 +35,7 @@ export function emptyWorkspace(): WorkspaceState {
     selectedCategories: [],
     hasDeletionDisclosed: false,
     history: [],
+    preservedHistoryEntries: [],
   };
 }
 
@@ -41,34 +44,33 @@ export function isDemoContentText(text: string | undefined | null): boolean {
   return text.includes('DEMO DATA') || /demo-[a-z0-9-]+\.example/i.test(text);
 }
 
-/**
- * A record belongs to the demo workspace when it is explicitly flagged, or when
- * its content clearly originates from the bundled fictional dataset even if the
- * flag was missing in older saves.
- */
 export function isDemoRecord(record: AnalysisHistoryRecord): boolean {
-  if (record?.isDemo === true) return true;
-  if (isDemoContentText(record?.report?.claimAnalysis?.input)) return true;
-  return isDemoContentText(record?.title);
+  return inferLegacyProvenance(record) === 'demo';
 }
 
 export function splitLegacyHistory(records: AnalysisHistoryRecord[]): {
   real: AnalysisHistoryRecord[];
   demo: AnalysisHistoryRecord[];
 } {
-  const seen = new Set<string>();
-  const deduped: AnalysisHistoryRecord[] = [];
-  records.forEach((item, idx) => {
-    if (!item || typeof item !== 'object' || !item.id || !item.report) return;
-    if (seen.has(item.id)) return;
-    seen.add(item.id);
-    deduped.push(item);
-    void idx;
+  const real: AnalysisHistoryRecord[] = [];
+  const demo: AnalysisHistoryRecord[] = [];
+  records.forEach((record) => {
+    if (!record || typeof record !== 'object' || !record.id || !record.report) return;
+    const normalized = withRecordProvenance(record);
+    (normalized.provenance === 'demo' ? demo : real).push(normalized);
   });
-  return {
-    real: deduped.filter((r) => !isDemoRecord(r)),
-    demo: deduped.filter((r) => isDemoRecord(r)),
-  };
+  return { real, demo };
+}
+
+function isValidHistoryRecord(item: unknown): item is AnalysisHistoryRecord {
+  return Boolean(
+    item &&
+      typeof item === 'object' &&
+      !Array.isArray(item) &&
+      typeof (item as AnalysisHistoryRecord).id === 'string' &&
+      (item as AnalysisHistoryRecord).report &&
+      typeof (item as AnalysisHistoryRecord).report === 'object'
+  );
 }
 
 export function parseWorkspace(raw: string | null): WorkspaceState | null {
@@ -81,17 +83,25 @@ export function parseWorkspace(raw: string | null): WorkspaceState | null {
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
   const obj = parsed as Record<string, unknown>;
-  const history = Array.isArray(obj.history) ? (obj.history as AnalysisHistoryRecord[]) : [];
+  const storedHistory = Array.isArray(obj.history) ? obj.history : [];
+  const history = storedHistory.filter(isValidHistoryRecord).map((record) => withRecordProvenance(record));
+  const preservedHistoryEntries = storedHistory.filter((record) => !isValidHistoryRecord(record));
+  const claimResult = obj.claimResult && typeof obj.claimResult === 'object'
+    ? withClaimProvenance(obj.claimResult as ClaimAnalysisResult)
+    : null;
   return {
     claimInput: typeof obj.claimInput === 'string' ? obj.claimInput : '',
     privacyInput: typeof obj.privacyInput === 'string' ? obj.privacyInput : '',
-    claimResult: (obj.claimResult as ClaimAnalysisResult) ?? null,
-    privacyResult: (obj.privacyResult as PrivacyAnalysisResult) ?? null,
+    claimResult,
+    privacyResult: obj.privacyResult && typeof obj.privacyResult === 'object'
+      ? obj.privacyResult as PrivacyAnalysisResult
+      : null,
     selectedCategories: Array.isArray(obj.selectedCategories)
       ? (obj.selectedCategories as DataCategoryId[])
       : [],
     hasDeletionDisclosed: obj.hasDeletionDisclosed === true,
     history,
+    preservedHistoryEntries,
   };
 }
 
@@ -123,54 +133,85 @@ export function saveWorkspace(key: string, state: WorkspaceState, storage?: Mini
   const store = storage ?? defaultStorage();
   if (!store) return;
   try {
-    store.setItem(key, JSON.stringify(state));
+    store.setItem(key, JSON.stringify({
+      ...state,
+      history: [...state.history, ...(state.preservedHistoryEntries ?? [])],
+    }));
   } catch {
     // Quota or serialization failure: keep in-memory state intact.
   }
 }
 
-/**
- * One-time split of the legacy mixed history: demo-flagged records move to the
- * demo workspace, user records stay in the real workspace. Nothing is deleted.
- * Idempotent per storage: a completed run leaves no demo records in the real
- * key, so re-running finds nothing to move.
- */
+function readWorkspaceObject(raw: string | null): Record<string, unknown> | null {
+  if (!raw) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function classifyLegacyRecord(item: unknown): 'real' | 'demo' | 'unknown' {
+  if (!isValidHistoryRecord(item)) return 'unknown';
+  return inferLegacyProvenance(item) === 'demo' ? 'demo' : 'real';
+}
+
 export function migrateLegacyWorkspace(storage?: MinimalStorage): void {
   const store = storage ?? defaultStorage();
   if (!store) return;
 
-  const legacyRaw = store.getItem(REAL_WORKSPACE_KEY);
-  if (!legacyRaw) return;
+  const raw = store.getItem(REAL_WORKSPACE_KEY);
+  const legacy = readWorkspaceObject(raw);
+  if (!legacy || !Array.isArray(legacy.history)) return;
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(legacyRaw);
-  } catch {
-    return; // Malformed legacy save: leave it untouched.
+  const existingDemoRaw = store.getItem(DEMO_WORKSPACE_KEY);
+  const existingDemo = existingDemoRaw ? readWorkspaceObject(existingDemoRaw) : null;
+  if (existingDemoRaw && !existingDemo) return;
+
+  const sourceHistory = legacy.history;
+  const destinationHistory = Array.isArray(existingDemo?.history) ? [...existingDemo.history] : [];
+  const remainingHistory: unknown[] = [];
+  let movedAny = false;
+
+  for (const item of sourceHistory) {
+    const kind = classifyLegacyRecord(item);
+    if (kind !== 'demo') {
+      remainingHistory.push(kind === 'real' ? withRecordProvenance(item) : item);
+      continue;
+    }
+
+    const normalized = withRecordProvenance(item as AnalysisHistoryRecord);
+    const sameRecordIndex = destinationHistory.findIndex(
+      (existing) => isValidHistoryRecord(existing) && existing.id === normalized.id
+    );
+    if (sameRecordIndex >= 0) {
+      if (JSON.stringify(destinationHistory[sameRecordIndex]) === JSON.stringify(normalized)) {
+        movedAny = true;
+      } else {
+        remainingHistory.push(item);
+      }
+      continue;
+    }
+    destinationHistory.push(normalized);
+    movedAny = true;
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
 
-  const legacy = parsed as Record<string, unknown>;
-  const history = Array.isArray(legacy.history) ? (legacy.history as AnalysisHistoryRecord[]) : [];
-  const { real, demo } = splitLegacyHistory(history);
-
-  if (demo.length === 0) return;
-
-  if (!store.getItem(DEMO_WORKSPACE_KEY)) {
-    saveWorkspace(DEMO_WORKSPACE_KEY, { ...emptyWorkspace(), history: demo }, store);
-  }
+  if (!movedAny) return;
 
   try {
-    store.setItem(REAL_WORKSPACE_KEY, JSON.stringify({ ...legacy, history: real }));
+    const nextDemo = { ...(existingDemo ?? emptyWorkspace()), history: destinationHistory };
+    store.setItem(DEMO_WORKSPACE_KEY, JSON.stringify(nextDemo));
+    store.setItem(REAL_WORKSPACE_KEY, JSON.stringify({ ...legacy, history: remainingHistory }));
   } catch {
-    // Leave legacy state as-is if the write fails; retry next launch.
+    // Retain source data; a later run safely retries the idempotent merge.
   }
 }
 
-/**
- * Dashboard metrics for Real Analysis mode must never include demo records.
- * In Demo Mode all records are demo by definition and are counted as-is.
- */
 export function metricRecords(history: AnalysisHistoryRecord[], mode: AppMode): AnalysisHistoryRecord[] {
-  return mode === 'demo' ? history : history.filter((r) => !isDemoRecord(r));
+  return history
+    .map((record) => withRecordProvenance(record))
+    .filter((record) => mode === 'demo' ? record.provenance === 'demo' : record.provenance === 'real_user');
 }

@@ -32,11 +32,13 @@ function makeRecord(id: string, isDemo: boolean, claimInput = 'user claim'): Ana
     claimVerdict: 'Supported',
     privacyLevel: 'Low',
     detectedCategoryCount: 0,
+    provenance: isDemo ? 'demo' : 'real_user',
     isDemo,
     report: {
       id,
       title: id,
       generatedAt: new Date(0).toISOString(),
+      provenance: isDemo ? 'demo' : 'real_user',
       isDemoScenario: isDemo,
       claimAnalysis: {
         id,
@@ -45,6 +47,7 @@ function makeRecord(id: string, isDemo: boolean, claimInput = 'user claim'): Ana
         verdict: 'Supported',
         uncertainty: 'INFERRED',
         evidenceMatchStatus: 'INFERRED',
+        provenance: isDemo ? 'demo' : 'real_user',
         sourceMode: 'Built-in Demo Dataset',
         retrievalStatus: '',
         explanation: '',
@@ -100,13 +103,12 @@ describe('legacy history split', () => {
     expect(demo.map((r) => r.id)).toEqual(['demo-1']);
   });
 
-  it('deduplicates ids and skips malformed entries', () => {
+  it('keeps repeated and malformed entries available to non-destructive migration', () => {
     const { real } = splitLegacyHistory([
       makeRecord('user-1', false),
       makeRecord('user-1', false),
-      { id: 'bad' } as unknown as AnalysisHistoryRecord,
     ]);
-    expect(real).toHaveLength(1);
+    expect(real).toHaveLength(2);
   });
 });
 
@@ -126,7 +128,7 @@ describe('migration', () => {
     expect(demo.history.map((r) => r.id)).toEqual(['demo-1']);
   });
 
-  it('does not overwrite an existing demo workspace during migration', () => {
+  it('preserves an existing demo workspace and merges legacy demo records into it', () => {
     store.setItem(
       REAL_WORKSPACE_KEY,
       JSON.stringify({ ...emptyWorkspace(), history: [makeRecord('demo-old', true)] })
@@ -138,7 +140,9 @@ describe('migration', () => {
     migrateLegacyWorkspace(store);
     expect(loadWorkspace(DEMO_WORKSPACE_KEY, store).history.map((r) => r.id)).toEqual([
       'demo-existing',
+      'demo-old',
     ]);
+    expect(loadWorkspace(REAL_WORKSPACE_KEY, store).history).toEqual([]);
   });
 
   it('leaves a malformed legacy save untouched', () => {
@@ -202,6 +206,14 @@ describe('workspace persistence', () => {
     expect(parseWorkspace(null)).toBeNull();
     expect(parseWorkspace('[]')).toBeNull();
   });
+
+  it('preserves malformed history entries through a workspace save', () => {
+    const malformed = { id: 'legacy-fragment', title: 'Preserve' };
+    store.setItem(REAL_WORKSPACE_KEY, JSON.stringify({ ...emptyWorkspace(), history: [malformed] }));
+    const loaded = loadWorkspace(REAL_WORKSPACE_KEY, store);
+    saveWorkspace(REAL_WORKSPACE_KEY, loaded, store);
+    expect(JSON.parse(store.getItem(REAL_WORKSPACE_KEY)!).history).toEqual([malformed]);
+  });
 });
 
 describe('metric isolation', () => {
@@ -210,8 +222,30 @@ describe('metric isolation', () => {
     expect(metricRecords(history, 'real').map((r) => r.id)).toEqual(['user-1']);
   });
 
-  it('counts all records in demo mode', () => {
+  it('counts only demo records in demo mode', () => {
     const history = [makeRecord('user-1', false), makeRecord('demo-1', true)];
-    expect(metricRecords(history, 'demo')).toHaveLength(2);
+    expect(metricRecords(history, 'demo').map((r) => r.id)).toEqual(['demo-1']);
+  });
+
+  it('normalizes legacy records with explicit provenance and isolates benchmark records', () => {
+    const real = makeRecord('real-record', false);
+    const demo = makeRecord('demo-record', true);
+    const benchmark = { ...makeRecord('benchmark-record', false), provenance: 'benchmark' as const };
+    benchmark.report.provenance = 'benchmark';
+    expect(metricRecords([real, demo, benchmark], 'real').map((r) => r.id)).toEqual(['real-record']);
+    expect(metricRecords([real, demo, benchmark], 'demo').map((r) => r.id)).toEqual(['demo-record']);
+    expect(metricRecords([real], 'real')[0].provenance).toBe('real_user');
+  });
+
+  it('retains malformed history entries in the source workspace during migration', () => {
+    const malformed = { id: 'incomplete-legacy-record', title: 'Preserve me' };
+    store.setItem(
+      REAL_WORKSPACE_KEY,
+      JSON.stringify({ ...emptyWorkspace(), history: [makeRecord('demo-1', true), malformed] })
+    );
+    migrateLegacyWorkspace(store);
+    const remaining = JSON.parse(store.getItem(REAL_WORKSPACE_KEY)!).history;
+    expect(remaining).toEqual([malformed]);
+    expect(loadWorkspace(DEMO_WORKSPACE_KEY, store).history.map((r) => r.id)).toEqual(['demo-1']);
   });
 });

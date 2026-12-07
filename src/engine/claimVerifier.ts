@@ -440,6 +440,7 @@ export function analyzeClaimAgainstDemoDataset(
     verdict,
     uncertainty: evidenceMatchStatus,
     evidenceMatchStatus,
+    provenance: 'demo',
     sourceMode: 'Built-in Demo Dataset',
     retrievalStatus:
       overrideRetrievalStatus ??
@@ -483,6 +484,7 @@ function evaluateSubclaimAgainstLiveItems(
       excerpt: item.summary,
       recordedDate: item.retrievedAt.slice(0, 10),
       isDemoData: false,
+      provenance: 'real_user',
       url: item.url,
     };
 
@@ -569,6 +571,17 @@ function evaluateSubclaimAgainstLiveItems(
   };
 }
 
+function analyzeWithDemoFallback(input: string, status: string): ClaimAnalysisResult {
+  const result = analyzeClaimAgainstDemoDataset(input, status);
+  return {
+    ...result,
+    provenance: 'demo',
+    sourceMode: 'Demo Fallback Dataset',
+    verificationBoundary:
+      'Live evidence retrieval was unavailable. This result uses only fictional DEMO DATA records and is not a real-world verification.',
+  };
+}
+
 export async function analyzeClaimWithLiveFallback(
   rawInput: string,
   mode: ClaimVerificationMode = 'auto'
@@ -598,19 +611,16 @@ export async function analyzeClaimWithLiveFallback(
     });
 
     if (!response.ok) {
-      return analyzeClaimAgainstDemoDataset(
+      return analyzeWithDemoFallback(
         trimmed,
-        `Live retrieval service returned HTTP ${response.status} — fell back to Built-in Demo Dataset`
+        `Live retrieval service returned HTTP ${response.status} — evaluated against fictional DEMO DATA`
       );
     }
 
     const data = (await response.json()) as LiveApiResponse;
 
     if (data.status === 'unavailable' || data.status === 'error') {
-      return analyzeClaimAgainstDemoDataset(
-        trimmed,
-        `${data.message} (Fallback: Built-in Demo Dataset)`
-      );
+      return analyzeWithDemoFallback(trimmed, `${data.message} (Evaluated against fictional DEMO DATA)`);
     }
 
     if (data.status === 'no_results' || !Array.isArray(data.items) || data.items.length === 0) {
@@ -621,6 +631,7 @@ export async function analyzeClaimWithLiveFallback(
         verdict: 'Inconclusive',
         uncertainty: 'UNKNOWN',
         evidenceMatchStatus: 'UNKNOWN',
+        provenance: 'real_user',
         sourceMode: 'Live Evidence Retrieval',
         retrievalStatus: data.message || 'No matching public evidence found',
         explanation:
@@ -705,6 +716,7 @@ export async function analyzeClaimWithLiveFallback(
       verdict,
       uncertainty: evidenceMatchStatus,
       evidenceMatchStatus,
+      provenance: 'real_user',
       sourceMode: 'Live Evidence Retrieval',
       retrievalStatus: data.message,
       explanation,
@@ -718,9 +730,9 @@ export async function analyzeClaimWithLiveFallback(
       isDemoMatch: false,
     };
   } catch {
-    return analyzeClaimAgainstDemoDataset(
+    return analyzeWithDemoFallback(
       trimmed,
-      'Live retrieval unavailable (offline or proxy unreachable) — fell back to Built-in Demo Dataset'
+      'Live retrieval unavailable (offline or proxy unreachable) — evaluated against fictional DEMO DATA'
     );
   }
 }

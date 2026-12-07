@@ -14,6 +14,7 @@ function makeClaim(overrides: Partial<ClaimAnalysisResult> = {}): ClaimAnalysisR
     verdict: 'Inconclusive',
     uncertainty: 'UNKNOWN',
     evidenceMatchStatus: 'UNKNOWN',
+    provenance: 'real_user',
     sourceMode: 'Live Evidence Retrieval',
     retrievalStatus: 'test',
     explanation: 'test explanation',
@@ -29,6 +30,7 @@ function makeClaim(overrides: Partial<ClaimAnalysisResult> = {}): ClaimAnalysisR
 function makePrivacy(overrides: Partial<PrivacyAnalysisResult> = {}): PrivacyAnalysisResult {
   return {
     id: 'PRV-TEST',
+    provenance: 'real_user',
     rawCharCount: 100,
     redactionTriggered: false,
     redactionNotice: null,

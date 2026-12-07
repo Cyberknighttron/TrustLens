@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   analyzeClaimAgainstDemoDataset,
   analyzeClaimWithLiveFallback,
@@ -134,12 +134,38 @@ describe('analyzeClaimWithLiveFallback', () => {
       'BrightFuture (demo-brightfuture.example) is a fee-free community grant.'
     );
     expect(result.sourceMode).toBe('Built-in Demo Dataset');
+    expect(result.provenance).toBe('demo');
+    expect(result.matchedEvidence.every((item) => item.evidence.provenance === 'demo')).toBe(true);
     expect(result.evidenceMatchStatus).not.toBe('CONFIRMED');
   });
 
   it('routes demo_only mode to the demo dataset regardless of content', async () => {
     const result = await analyzeClaimWithLiveFallback('Anything at all', 'demo_only');
     expect(result.sourceMode).toBe('Built-in Demo Dataset');
+    expect(result.provenance).toBe('demo');
     expect(result.retrievalStatus).toMatch(/Demo Dataset Only/i);
   });
+
+  it('marks an ordinary user claim as real_user when live retrieval succeeds', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ status: 'ok', message: 'retrieved', items: [{
+        id: 'live-1', title: 'TLS', url: 'https://example.org', summary: 'TLS encrypts web traffic with certificates', provider: 'Public source', retrievedAt: new Date(0).toISOString(),
+      }] }),
+    }));
+    const result = await analyzeClaimWithLiveFallback('TLS encrypts web traffic with certificates');
+    expect(result.provenance).toBe('real_user');
+    expect(result.sourceMode).toBe('Live Evidence Retrieval');
+    expect(result.matchedEvidence[0].evidence.provenance).toBe('real_user');
+  });
+
+  it('marks a live retrieval failure fallback as demo-derived', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+    const result = await analyzeClaimWithLiveFallback('Ordinary user-submitted statement for testing');
+    expect(result.provenance).toBe('demo');
+    expect(result.sourceMode).toBe('Demo Fallback Dataset');
+    expect(result.verificationBoundary).toMatch(/fictional DEMO DATA/i);
+  });
 });
+
+afterEach(() => vi.unstubAllGlobals());

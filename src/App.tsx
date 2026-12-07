@@ -21,12 +21,14 @@ import {
   emptyWorkspace,
   hasStoredWorkspace,
   loadWorkspace,
+  metricRecords,
   migrateLegacyWorkspace,
   saveWorkspace,
 } from './workspace/store';
 import {
   AnalysisHistoryRecord,
   ClaimAnalysisResult,
+  DataProvenance,
   ClaimVerificationMode,
   DataCategoryId,
   PrivacyAnalysisResult,
@@ -46,7 +48,7 @@ const SECTION_TITLES: Record<NavSection, string> = {
 function createInitialDemoBundle(): WorkspaceState {
   // 1. Primary Fictional Scholarship Demo (Disputed + 5 PII categories)
   const scholarshipClaim = analyzeClaimAgainstDemoDataset(SCHOLARSHIP_DEMO_SCENARIO.claimText);
-  const scholarshipPrivacy = analyzePrivacyText(SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText);
+  const scholarshipPrivacy = analyzePrivacyText(SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText, 'demo');
   const scholarshipWhatIf = runWhatIfScenarios({
     detectedCategoryIds: scholarshipPrivacy.detectedCategories.map((c) => c.categoryId),
     overallSensitivity: scholarshipPrivacy.overallSensitivity,
@@ -63,7 +65,7 @@ function createInitialDemoBundle(): WorkspaceState {
 
   // 2. Supported Community Grant Demo
   const grantClaim = analyzeClaimAgainstDemoDataset(CLAIM_PRESETS[1].input);
-  const grantPrivacy = analyzePrivacyText(PRIVACY_FORM_PRESETS[2].text);
+  const grantPrivacy = analyzePrivacyText(PRIVACY_FORM_PRESETS[2].text, 'demo');
   const grantWhatIf = runWhatIfScenarios({
     detectedCategoryIds: grantPrivacy.detectedCategories.map((c) => c.categoryId),
     overallSensitivity: grantPrivacy.overallSensitivity,
@@ -80,7 +82,7 @@ function createInitialDemoBundle(): WorkspaceState {
 
   // 3. Inconclusive Fellowship Demo
   const fellowshipClaim = analyzeClaimAgainstDemoDataset(CLAIM_PRESETS[2].input);
-  const fellowshipPrivacy = analyzePrivacyText(PRIVACY_FORM_PRESETS[1].text);
+  const fellowshipPrivacy = analyzePrivacyText(PRIVACY_FORM_PRESETS[1].text, 'demo');
   const fellowshipWhatIf = runWhatIfScenarios({
     detectedCategoryIds: fellowshipPrivacy.detectedCategories.map((c) => c.categoryId),
     overallSensitivity: fellowshipPrivacy.overallSensitivity,
@@ -103,6 +105,7 @@ function createInitialDemoBundle(): WorkspaceState {
       claimVerdict: scholarshipClaim.verdict,
       privacyLevel: scholarshipPrivacy.overallSensitivity,
       detectedCategoryCount: scholarshipPrivacy.detectedCategories.length,
+      provenance: 'demo',
       isDemo: true,
       report: scholarshipReport,
     },
@@ -113,6 +116,7 @@ function createInitialDemoBundle(): WorkspaceState {
       claimVerdict: grantClaim.verdict,
       privacyLevel: grantPrivacy.overallSensitivity,
       detectedCategoryCount: grantPrivacy.detectedCategories.length,
+      provenance: 'demo',
       isDemo: true,
       report: grantReport,
     },
@@ -123,6 +127,7 @@ function createInitialDemoBundle(): WorkspaceState {
       claimVerdict: fellowshipClaim.verdict,
       privacyLevel: grantPrivacy.overallSensitivity,
       detectedCategoryCount: fellowshipPrivacy.detectedCategories.length,
+      provenance: 'demo',
       isDemo: true,
       report: fellowshipReport,
     },
@@ -166,17 +171,15 @@ function computeSensitivityForCategories(ids: DataCategoryId[]): SensitivityLeve
 }
 
 export default function App() {
-  // Legacy saves are split once: demo records move to the demo slot, user
-  // records stay in the real slot. Nothing is deleted.
-  useMemo(() => migrateLegacyWorkspace(), []);
+  // Migrate before loading either workspace so the first render sees separated data.
+  const [realWorkspace, setRealWorkspace] = useState<WorkspaceState>(() => {
+    migrateLegacyWorkspace();
+    return loadWorkspace(REAL_WORKSPACE_KEY);
+  });
 
   // Mode always starts in Real Analysis; Demo Mode is explicitly entered.
   // On reload the user returns to the Real workspace, which persists separately.
   const [mode, setMode] = useState<AppMode>('real');
-
-  const [realWorkspace, setRealWorkspace] = useState<WorkspaceState>(() =>
-    loadWorkspace(REAL_WORKSPACE_KEY)
-  );
   const [demoWorkspace, setDemoWorkspace] = useState<WorkspaceState | null>(() =>
     hasStoredWorkspace(DEMO_WORKSPACE_KEY) ? loadWorkspace(DEMO_WORKSPACE_KEY) : null
   );
@@ -260,9 +263,10 @@ export default function App() {
           ? 'TrustLens Demo Report'
           : 'TrustLens Workspace Report';
 
-    const isDemo = isDemoMode || isDemoContentText(claimResult?.input) || isDemoContentText(privacyInput);
+    const isDemo = isDemoMode || claimResult?.provenance === 'demo' || privacyResult?.provenance === 'demo' || isDemoContentText(claimResult?.input) || isDemoContentText(privacyInput);
 
     return buildUnifiedReport({
+      provenance: isDemo ? 'demo' : 'real_user',
       title: isDemo && claimInput === SCHOLARSHIP_DEMO_SCENARIO.claimText
         ? SCHOLARSHIP_DEMO_SCENARIO.title
         : customTitle,
@@ -294,9 +298,13 @@ export default function App() {
         ? `Analysis: ${nextClaim.input.slice(0, 46)}${nextClaim.input.length > 46 ? '...' : ''}`
         : 'Privacy Notice Assessment');
 
+    const provenance: DataProvenance = isDemoFlag || isDemoMode || nextClaim?.provenance === 'demo' || nextPrivacy?.provenance === 'demo'
+      ? 'demo'
+      : 'real_user';
     const report = buildUnifiedReport({
       title,
-      isDemoScenario: isDemoFlag || isDemoMode,
+      provenance,
+      isDemoScenario: provenance === 'demo',
       claimAnalysis: nextClaim,
       privacyAnalysis: nextPrivacy,
       whatIfOutcomes: outcomes,
@@ -309,7 +317,8 @@ export default function App() {
       claimVerdict: nextClaim ? nextClaim.verdict : 'Not Run',
       privacyLevel: nextPrivacy ? nextPrivacy.overallSensitivity : 'Not Run',
       detectedCategoryCount: nextPrivacy ? nextPrivacy.detectedCategories.length : nextCats.length,
-      isDemo: isDemoFlag || isDemoMode,
+      provenance,
+      isDemo: provenance === 'demo',
       report,
     };
 
@@ -319,7 +328,8 @@ export default function App() {
   };
 
   const handleAnalyzeClaim = async (input: string, analysisMode: ClaimVerificationMode = 'auto') => {
-    const res = await analyzeClaimWithLiveFallback(input, analysisMode);
+    const analyzed = await analyzeClaimWithLiveFallback(input, analysisMode);
+    const res = isDemoMode ? { ...analyzed, provenance: 'demo' as const } : analyzed;
     updateWorkspace({ claimResult: res });
     setArchivedReport(null);
     appendReportToHistory(
@@ -328,7 +338,7 @@ export default function App() {
       selectedCategories,
       hasDeletionDisclosed,
       undefined,
-      res.isDemoMatch || isDemoContentText(res.input)
+      res.provenance === 'demo'
     );
     setStatusNotice(
       `Claim evaluated (${res.sourceMode}): ${res.verdict} · Evidence Match: ${res.evidenceMatchStatus}`
@@ -341,7 +351,8 @@ export default function App() {
   };
 
   const handleAnalyzePrivacy = (text: string) => {
-    const res = analyzePrivacyText(text);
+    const provenance: DataProvenance = isDemoMode || isDemoContentText(text) ? 'demo' : 'real_user';
+    const res = analyzePrivacyText(text, provenance);
     const detectedIds = res.detectedCategories.map((c) => c.categoryId);
     const hasDeletion = !res.missingDisclosures.some((d) =>
       d.toLowerCase().includes('consent withdrawal')
@@ -393,28 +404,46 @@ export default function App() {
 
   const handleRunScholarshipDemo = () => {
     const claimRes = analyzeClaimAgainstDemoDataset(SCHOLARSHIP_DEMO_SCENARIO.claimText);
-    const privacyRes = analyzePrivacyText(SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText);
+    const privacyRes = analyzePrivacyText(SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText, 'demo');
     const detectedIds = privacyRes.detectedCategories.map((c) => c.categoryId);
-
-    updateWorkspace({
+    const outcomes = runWhatIfScenarios({
+      detectedCategoryIds: detectedIds,
+      overallSensitivity: privacyRes.overallSensitivity,
+      hasDeletionPolicyDisclosed: false,
+      claimAnalysis: claimRes,
+    });
+    const report = buildUnifiedReport({
+      title: SCHOLARSHIP_DEMO_SCENARIO.title,
+      provenance: 'demo',
+      isDemoScenario: true,
+      claimAnalysis: claimRes,
+      privacyAnalysis: privacyRes,
+      whatIfOutcomes: outcomes,
+    });
+    const record: AnalysisHistoryRecord = {
+      id: report.id,
+      title: report.title,
+      createdAt: report.generatedAt,
+      provenance: 'demo',
+      claimVerdict: claimRes.verdict,
+      privacyLevel: privacyRes.overallSensitivity,
+      detectedCategoryCount: detectedIds.length,
+      isDemo: true,
+      report,
+    };
+    const demoBase = demoWorkspace ?? createInitialDemoBundle();
+    setDemoWorkspace({
+      ...demoBase,
       claimInput: SCHOLARSHIP_DEMO_SCENARIO.claimText,
       privacyInput: SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText,
       claimResult: claimRes,
       privacyResult: privacyRes,
       selectedCategories: detectedIds,
       hasDeletionDisclosed: false,
+      history: [record, ...demoBase.history].slice(0, 12),
     });
+    setMode('demo');
     setArchivedReport(null);
-
-    appendReportToHistory(
-      claimRes,
-      privacyRes,
-      detectedIds,
-      false,
-      SCHOLARSHIP_DEMO_SCENARIO.title,
-      true
-    );
-
     setActiveSection('report');
     setStatusNotice('Loaded Fictional Scholarship Demo (DEMO DATA) across all modules.');
   };
@@ -643,7 +672,7 @@ export default function App() {
 
             {activeSection === 'dashboard' && (
               <DashboardView
-                history={history}
+                history={metricRecords(history, mode)}
                 activeClaim={claimResult}
                 activePrivacy={privacyResult}
                 activeWhatIf={whatIfOutcomes}

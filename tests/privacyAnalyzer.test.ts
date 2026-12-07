@@ -7,6 +7,12 @@ describe('privacy category detection', () => {
     expect(result.detectedCategories).toHaveLength(0);
     expect(result.undetectedCategories).toHaveLength(7);
     expect(result.overallSensitivity).toBe('Low');
+    expect(result.provenance).toBe('real_user');
+  });
+
+  it('retains explicit demo and benchmark provenance', () => {
+    expect(analyzePrivacyText('Demo form asks for email', 'demo').provenance).toBe('demo');
+    expect(analyzePrivacyText('Benchmark form asks for email', 'benchmark').provenance).toBe('benchmark');
   });
 
   it('detects each of the seven tracked categories via explicit keywords', () => {

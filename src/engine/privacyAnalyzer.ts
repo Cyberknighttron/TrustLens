@@ -1,5 +1,6 @@
 import {
   DataCategoryId,
+  DataProvenance,
   DetectedCategoryItem,
   PrivacyAnalysisResult,
   PrivacyFinding,
@@ -218,7 +219,7 @@ function detectRawSensitiveValues(text: string): { triggered: boolean; notice: s
   return { triggered: false, notice: null };
 }
 
-export function analyzePrivacyText(rawText: string): PrivacyAnalysisResult {
+export function analyzePrivacyText(rawText: string, provenance: DataProvenance = 'real_user'): PrivacyAnalysisResult {
   const trimmed = rawText.trim();
   const lower = trimmed.toLowerCase();
   const redactionCheck = detectRawSensitiveValues(trimmed);
@@ -362,6 +363,7 @@ export function analyzePrivacyText(rawText: string): PrivacyAnalysisResult {
 
   return {
     id: `PRV-${Date.now().toString(36).toUpperCase()}-${(++privacySequence).toString(36).toUpperCase()}`,
+    provenance,
     rawCharCount: trimmed.length,
     redactionTriggered: redactionCheck.triggered,
     redactionNotice: redactionCheck.notice,
