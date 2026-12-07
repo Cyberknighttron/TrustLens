@@ -148,6 +148,11 @@ export function UnifiedReportView({
             </h2>
             {report.claimAnalysis ? (
               <div className="flex flex-wrap items-center gap-2">
+                {report.claimAnalysis.sourceMode !== 'Live Evidence Retrieval' && (
+                  <span className="tl-badge tl-badge-inferred font-medium">
+                    Demo dataset match — not real-world fact verification
+                  </span>
+                )}
                 <VerdictIndicator verdict={report.claimAnalysis.verdict} prefix="Claim Verdict" />
                 <UncertaintyTag
                   label={report.claimAnalysis.evidenceMatchStatus}

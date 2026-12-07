@@ -24,6 +24,15 @@ import {
 
 const STORAGE_KEY = 'trustlens_prototype_state_v4';
 
+/**
+ * Detects whether analysis content came from the bundled fictional demo dataset.
+ * Used so demo results can never silently pass as genuine user analyses in
+ * history, dashboards, or exported reports.
+ */
+function isDemoContent(text: string): boolean {
+  return text.includes('DEMO DATA') || /demo-[a-z0-9-]+\.example/i.test(text);
+}
+
 const SECTION_TITLES: Record<NavSection, string> = {
   dashboard: 'Dashboard Overview',
   claim: 'Claim Verification',
@@ -247,6 +256,7 @@ export default function App() {
 
   const [archivedReport, setArchivedReport] = useState<UnifiedTrustLensReport | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [confirmingReset, setConfirmingReset] = useState(false);
 
   useEffect(() => {
     try {
@@ -281,6 +291,12 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [statusNotice]);
 
+  useEffect(() => {
+    if (!confirmingReset) return;
+    const timer = setTimeout(() => setConfirmingReset(false), 4000);
+    return () => clearTimeout(timer);
+  }, [confirmingReset]);
+
   const activeWhatIfSensitivity = useMemo(
     () => computeSensitivityForCategories(selectedCategories),
     [selectedCategories]
@@ -304,11 +320,10 @@ export default function App() {
         ? 'TrustLens Privacy Risk Assessment Report'
         : 'TrustLens Workspace Report';
 
-    const isDemo = Boolean(
-      claimResult?.isDemoMatch ||
-        privacyInput.includes('DEMO DATA') ||
-        claimInput.includes('demo-')
-    );
+    const isDemo =
+      Boolean(claimResult?.isDemoMatch) ||
+      isDemoContent(privacyInput) ||
+      isDemoContent(claimInput);
 
     return buildUnifiedReport({
       title: isDemo && claimInput === SCHOLARSHIP_DEMO_SCENARIO.claimText
@@ -374,7 +389,7 @@ export default function App() {
       selectedCategories,
       hasDeletionDisclosed,
       undefined,
-      res.isDemoMatch
+      res.isDemoMatch || isDemoContent(res.input)
     );
     setStatusNotice(
       `Claim evaluated (${res.sourceMode}): ${res.verdict} · Evidence Match: ${res.evidenceMatchStatus}`
@@ -469,10 +484,18 @@ export default function App() {
     setPrivacyResult(fresh.privacyResult);
     setSelectedCategories(fresh.selectedCategories);
     setHasDeletionDisclosed(fresh.hasDeletionDisclosed);
-    setHistory(fresh.history);
+    // Never silently delete user-created analyses: keep every non-demo record
+    // and only replace the regenerable demo records.
+    const userRecords = history.filter((record) => !record.isDemo);
+    setHistory([...userRecords, ...fresh.history].slice(0, 12));
     setArchivedReport(null);
+    setConfirmingReset(false);
     setActiveSection('dashboard');
-    setStatusNotice('Workspace reset to initial Scholarship & Sample Demo state.');
+    setStatusNotice(
+      `Demo workspace reset. ${userRecords.length} user-generated report${
+        userRecords.length === 1 ? '' : 's'
+      } preserved in history.`
+    );
   };
 
   const handleSaveCurrentReport = () => {
@@ -541,14 +564,37 @@ export default function App() {
               <span className="sm:hidden">Demo</span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleResetDemo}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Reset Demo</span>
-            </button>
+            {confirmingReset ? (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="hidden sm:inline text-[11px] text-amber-300 max-w-40 leading-tight">
+                  Demo state reloads. Your reports are kept.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleResetDemo}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Confirm Reset</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingReset(false)}
+                  className="rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmingReset(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-white transition-colors whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Reset Demo</span>
+              </button>
+            )}
           </div>
         </header>
 
