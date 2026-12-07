@@ -9,32 +9,38 @@
 ## Brand personality & voice
 
 - Honest, transparent, evidence-first tone; uncertainty is surfaced, never hidden.
-- Clear distinction between demo data and genuine analysis throughout (labels like "DEMO DATA", `isDemo*` flags).
+- Clear distinction between demo data and genuine analysis throughout ("DEMO DATA" labels, `isDemoContent` flag).
 
 ## Visual design & UX direction
 
 - React 19 + TypeScript + Vite + Tailwind CSS 4, `lucide-react` icons, `motion` animations.
 - Single-workspace app: no router; sections (Dashboard, Claim, Privacy, What-If, Report, Methodology) toggled via React state in `App.tsx` — deliberate design, no deep links.
-- Loading skeletons used in Privacy view (artificial 300–360 ms delays — cosmetic only).
+- Loading skeletons in Privacy view (artificial 300–360 ms delays — cosmetic only).
 - Responsive by inspection; print-to-PDF via `window.print()` in report view.
-- Preserve existing React + TS architecture and functionality per user instruction.
+- Reset Demo flow now uses confirm/cancel buttons and reports count of preserved user reports.
 
 ## Decisions, constraints & rationale
 
 - Architecture: `server.ts` (Express + Vite middleware dev, serves `dist/` in prod) with one API: `POST /api/evidence/retrieve` proxying Wikipedia search/REST + DuckDuckGo Instant Answer (key-free, timeouts, dedup); `/api/health`.
 - Client-side pure-TS engines: `claimVerifier.ts`, `privacyAnalyzer.ts`, `whatIfEngine.ts`, `reportBuilder.ts`; data in `src/data/sampleDataset.ts`.
-- Persistence: localStorage only (`trustlens_prototype_state_v4`), 12-record cap; Supabase available in environment but unused.
-- Audit classification (read-only, no code changes yet): evidence retrieval A; live claim evaluation B (keyword-overlap + 19-phrase contradiction list; topical alignment ≠ verification); demo-dataset verification C (4 fictional entities, correctly labelled); subclaim decomposition A; privacy detection A (rule-based, 7 categories, redaction guardrail for pasted real IDs); What-If B (fixed outcome templates, no propagation graph, no Compare view); unified report A; history B; demo-vs-genuine flags A.
-- App seeds 3 demo analyses on first load; "Reset Demo" overwrites user history (data-loss defect).
+- Persistence: localStorage only (`trustlens_prototype_state_v4`), 12-record cap.
+- Audit grading (read-only, pre-fix): evidence retrieval A; claim evaluation B; demo-dataset verification C; subclaim decomposition A; privacy detection A (rule-based, 7 categories, redaction guardrail); What-If B; unified report A; history B; demo-vs-genuine flags A.
+- App seeds 3 demo analyses on first load.
 - `@google/genai` installed but unused; `.env.example` has stale GEMINI_API_KEY/APP_URL (AI Studio template residue).
-- No auth, no tests, no caching/rate limiting on evidence proxy.
-- Agreed roadmap priority: (1) Supabase persistence, (2) fix reset data loss, (3) separate "dataset-match" vs "fact-confirmed" semantics, (4) NLI/LLM entailment upgrade behind server, (5) propagation graph + Compare view, (6) remove dead AI Studio config, (7) unit tests for pure engines, (8) optional auth/caching/URL content fetch.
-- Constraints: no modifications/installs until user approves roadmap items; never fabricate functionality or results; demo data excluded from any paper statistics.
-- Research-paper requirements: separate benchmark claim set with ground truth, inter-rater agreement for privacy labels, config comparisons (rule-based vs NLI), ablation of contradiction markers, honest system-boundary statement.
+- No auth, no caching/rate limiting on evidence proxy.
+- **Phase 1 roadmap items completed and validated** (64/64 Vitest tests, lint clean, build 357 kB):
+  1. Reset Demo data-loss fixed — preserves user-generated analyses, only refreshes demo state.
+  2. Semantics fix: demo-dataset matches are always INFERRED, never CONFIRMED; explanations state fictional-record match; Methodology CONFIRMED definition updated to forbid this.
+  3. Unified `isDemoContent` heuristic (DEMO DATA markers + `.example` domains) drives both report and history demo flags; replaced unreliable per-record detection.
+  4. UI badges: "Demo dataset match — not real-world fact verification" in `ClaimVerificationView` and `UnifiedReportView`.
+  5. Test suite added (`tests/`, Vitest as dev dependency only): 64 deterministic tests — claim 19, privacy 21, what-if 13, report 11; no network calls. Three initial test failures were wrong test expectations, not engine bugs.
+- Remaining roadmap: Supabase persistence; NLI/LLM entailment upgrade behind server; propagation graph + Compare view; remove dead AI Studio config; optional auth/caching/URL content fetch.
+- Constraints: never fabricate functionality or results; demo data excluded from any paper statistics; awaiting approval before Phase 2.
+- Known residual limitations: claim evaluation still keyword-overlap + contradiction markers; dashboard "Latest Uncertainty Mix" may derive from a demo record (tag shown in table, not on stat card); WebSocket errors in sandbox diagnostics are Vite hot-reload noise.
 
 ## Open questions & assumptions
 
-- Awaiting user approval of which roadmap items to implement.
-- Assumed Gemini dependency is dead weight — either remove it or actually use it (user to decide).
-- Whether persistence should use anonymous session IDs or full Supabase auth is undecided.
+- Awaiting user review/approval of Phase 1 before starting Phase 2 (next: Supabase persistence per roadmap).
+- Assumed Gemini dependency is dead weight — remove or use it (user to decide).
+- Persistence design undecided: anonymous session IDs vs full Supabase auth.
 - Whether URL inputs should fetch page content (currently keyword-only) is undecided.
