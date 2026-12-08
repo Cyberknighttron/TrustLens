@@ -212,7 +212,7 @@ function detectRawSensitiveValues(text: string): { triggered: boolean; notice: s
     return {
       triggered: true,
       notice:
-        'Safety notice: A number resembling an ID, phone number, or payment number was detected. This check does not redact the text. The active input is held in app memory for this session; derived analysis results may be saved in unencrypted browser localStorage. Privacy analysis runs locally and is not sent through the evidence retrieval API. Avoid entering real personal numbers.'
+        'Safety notice: A number resembling an ID, phone number, or payment number was detected. This check does not redact the text. The active input is held in app memory for this session; derived analysis results may be saved in browser localStorage. TrustLens does not encrypt browser localStorage data. Privacy analysis runs locally and is not sent through the evidence retrieval API. Avoid entering real personal numbers.'
     };
   }
 

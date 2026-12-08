@@ -1,17 +1,31 @@
 import type { ClaimAnalysisResult, SubclaimEvidenceMatch } from '../types/trustlens';
 
-function removeClaimText(value: unknown, sensitiveText: string[]): unknown {
+const CLAIM_TEXT_FIELDS = new Set([
+  'input',
+  'text',
+  'explanation',
+  'retrievalStatus',
+  'verificationBoundary',
+  'title',
+  'sourceLabel',
+  'excerpt',
+  'url',
+  'matchReason',
+]);
+
+function removeClaimText(value: unknown, sensitiveText: string[], fieldName = ''): unknown {
   if (typeof value === 'string') {
+    if (!CLAIM_TEXT_FIELDS.has(fieldName)) return value;
     return sensitiveText.reduce((text, sensitive) => {
       if (!sensitive) return text;
       const escaped = sensitive.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       return text.replace(new RegExp(escaped, 'gi'), '[claim text omitted]');
     }, value);
   }
-  if (Array.isArray(value)) return value.map((item) => removeClaimText(item, sensitiveText));
+  if (Array.isArray(value)) return value.map((item) => removeClaimText(item, sensitiveText, fieldName));
   if (value && typeof value === 'object') {
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, removeClaimText(item, sensitiveText)])
+      Object.entries(value).map(([key, item]) => [key, removeClaimText(item, sensitiveText, key)])
     );
   }
   return value;
