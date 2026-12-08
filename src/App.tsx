@@ -346,7 +346,7 @@ export default function App() {
     };
 
     updateWorkspace({
-      history: [record, ...workspace.history].slice(0, 12),
+      history: [record, ...workspace.history],
     });
   };
 
@@ -470,7 +470,7 @@ export default function App() {
       privacyResult: privacyRes,
       selectedCategories: detectedIds,
       hasDeletionDisclosed: false,
-      history: [record, ...demoBase.history].slice(0, 12),
+      history: [record, ...demoBase.history],
     });
     setMode('demo');
     setArchivedReport(null);
@@ -543,7 +543,7 @@ export default function App() {
       isDemo: provenance === 'demo',
       report,
     };
-    updateWorkspace({ history: [record, ...workspace.history].slice(0, 12) });
+    updateWorkspace({ history: [record, ...workspace.history] });
     setStatusNotice('Unified TrustLens Report saved to Recent Analysis Reports.');
   };
 

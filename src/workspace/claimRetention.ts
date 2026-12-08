@@ -1,6 +1,23 @@
-import type { ClaimAnalysisResult } from '../types/trustlens';
+import type { ClaimAnalysisResult, SubclaimEvidenceMatch } from '../types/trustlens';
 
-function sanitizeEvidenceMatches<T extends { matchReason: string }>(matches: T[]): T[] {
+function removeClaimText(value: unknown, sensitiveText: string[]): unknown {
+  if (typeof value === 'string') {
+    return sensitiveText.reduce((text, sensitive) => {
+      if (!sensitive) return text;
+      const escaped = sensitive.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return text.replace(new RegExp(escaped, 'gi'), '[claim text omitted]');
+    }, value);
+  }
+  if (Array.isArray(value)) return value.map((item) => removeClaimText(item, sensitiveText));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, removeClaimText(item, sensitiveText)])
+    );
+  }
+  return value;
+}
+
+function sanitizeEvidenceMatches<T extends SubclaimEvidenceMatch>(matches: T[]): T[] {
   return matches.map((match) => ({
     ...match,
     matchReason: 'Evidence relevance was assessed using derived topic overlap.',
@@ -8,15 +25,18 @@ function sanitizeEvidenceMatches<T extends { matchReason: string }>(matches: T[]
 }
 
 export function withoutRawClaimText(result: ClaimAnalysisResult): ClaimAnalysisResult {
+  const sensitiveText = [result.input, ...result.subclaims.map((subclaim) => subclaim.text)]
+    .filter(Boolean);
+  const sanitized = removeClaimText(result, sensitiveText) as ClaimAnalysisResult;
   return {
-    ...result,
+    ...sanitized,
     input: '',
-    subclaims: result.subclaims.map((subclaim) => ({
+    subclaims: sanitized.subclaims.map((subclaim) => ({
       ...subclaim,
       text: `${subclaim.id} (original text not retained)`,
       evidenceMatches: sanitizeEvidenceMatches(subclaim.evidenceMatches),
     })),
-    matchedEvidence: sanitizeEvidenceMatches(result.matchedEvidence),
+    matchedEvidence: sanitizeEvidenceMatches(sanitized.matchedEvidence),
   };
 }
 

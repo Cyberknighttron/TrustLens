@@ -172,12 +172,12 @@ describe('unified report generation', () => {
         verdict: 'Inconclusive',
         subclaims: [{
           id: 'SC-1', text: rawUrl, verdict: 'Inconclusive', evidenceMatch: 'UNKNOWN',
-          explanation: 'No relevant public sources retrieved for this subclaim.', evidenceMatches: [],
+          explanation: `Retrieved context echoed ${rawUrl}`, evidenceMatches: [],
         }],
         matchedEvidence: [{
           evidence: {
             id: 'LIVE-1', title: 'Public evidence', sourceLabel: 'Example provider',
-            excerpt: 'Independent public source summary.', recordedDate: '2024-01-01',
+            excerpt: `Third-party excerpt echoed ${rawUrl}`, recordedDate: '2024-01-01',
             isDemoData: false, provenance: 'real_user', url: 'https://public.example/evidence',
           },
           relevance: 'Partially Relevant', matchReason: 'Keyword overlap private account secret',

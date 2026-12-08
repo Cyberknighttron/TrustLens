@@ -185,7 +185,7 @@ export function DocumentTextInput({ purpose, onExtractedText }: DocumentTextInpu
       </div>
       {error && <p role="alert" className="mt-2 text-xs text-rose-300">{error}</p>}
       <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
-        The file is processed in this browser and is not saved in localStorage. OCR downloads English recognition data. {purpose === 'claim' ? 'Extracted text enters the session editor and is sent to the TrustLens backend only if you start claim verification.' : 'Extracted text stays in the session editor and privacy analysis remains local.'}
+        The file is processed in this browser and is not saved in localStorage. OCR downloads its engine assets from a third-party CDN and English recognition data from tessdata.projectnaptha.com; the document itself is not uploaded for OCR. {purpose === 'claim' ? 'Extracted text enters the session editor and is sent to the TrustLens backend only if you start claim verification.' : 'Extracted text stays in the session editor and privacy analysis remains local.'}
       </p>
     </section>
   );

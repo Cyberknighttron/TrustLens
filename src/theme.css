@@ -75,9 +75,14 @@
   color: #047857 !important;
 }
 
+[data-theme='light'] .text-amber-100,
 [data-theme='light'] .text-amber-200,
 [data-theme='light'] .text-amber-300 {
-  color: #b45309 !important;
+  color: #92400e !important;
+}
+
+[data-theme='light'] .text-violet-100 {
+  color: #5b21b6 !important;
 }
 
 [data-theme='light'] .text-rose-200,
