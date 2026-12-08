@@ -29,33 +29,32 @@ function canvasForPage(page: pdfjs.PDFPageProxy): { canvas: HTMLCanvasElement; v
 
 async function extractPdf(file: File, setProgress: (message: string) => void): Promise<string> {
   const data = new Uint8Array(await file.arrayBuffer());
-  const document = await pdfjs.getDocument({ data }).promise;
-  if (document.numPages > MAX_PDF_PAGES) {
-    await document.destroy();
-    throw new Error(`This PDF has ${document.numPages} pages. The limit is ${MAX_PDF_PAGES} pages.`);
-  }
-
-  const pages: Array<{ page: pdfjs.PDFPageProxy; text: string }> = [];
-  for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
-    setProgress(`Reading PDF page ${pageNumber} of ${document.numPages}…`);
-    const page = await document.getPage(pageNumber);
-    const content = await page.getTextContent();
-    const text = content.items
-      .map((item) => ('str' in item ? item.str : ''))
-      .filter(Boolean)
-      .join(' ')
-      .trim();
-    pages.push({ page, text });
-  }
-
-  const needsOcr = pages.filter(({ text }) => text.length < 20);
-  if (needsOcr.length > MAX_OCR_PAGES) {
-    await document.destroy();
-    throw new Error(`This PDF needs OCR on more than ${MAX_OCR_PAGES} pages. Please select a smaller document or copy its text into the editor.`);
-  }
-
+  const loadingTask = pdfjs.getDocument({ data });
   let worker: Awaited<ReturnType<typeof createWorker>> | null = null;
   try {
+    const document = await loadingTask.promise;
+    if (document.numPages > MAX_PDF_PAGES) {
+      throw new Error(`This PDF has ${document.numPages} pages. The limit is ${MAX_PDF_PAGES} pages.`);
+    }
+
+    const pages: Array<{ page: pdfjs.PDFPageProxy; text: string }> = [];
+    for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
+      setProgress(`Reading PDF page ${pageNumber} of ${document.numPages}…`);
+      const page = await document.getPage(pageNumber);
+      const content = await page.getTextContent();
+      const text = content.items
+        .map((item) => ('str' in item ? item.str : ''))
+        .filter(Boolean)
+        .join(' ')
+        .trim();
+      pages.push({ page, text });
+    }
+
+    const needsOcr = pages.filter(({ text }) => text.length < 20);
+    if (needsOcr.length > MAX_OCR_PAGES) {
+      throw new Error(`This PDF needs OCR on more than ${MAX_OCR_PAGES} pages. Please select a smaller document or copy its text into the editor.`);
+    }
+
     if (needsOcr.length > 0) {
       setProgress('Preparing local English OCR…');
       worker = await createWorker('eng', 1, {
@@ -75,12 +74,15 @@ async function extractPdf(file: File, setProgress: (message: string) => void): P
       pageCanvas.width = 0;
       pageCanvas.height = 0;
     }
-  } finally {
-    await worker?.terminate();
-    await document.destroy();
-  }
 
-  return pages.map(({ text }, index) => `Page ${index + 1}\n${text}`).filter((part) => part.trim().length > 6).join('\n\n');
+    return pages.map(({ text }, index) => `Page ${index + 1}\n${text}`).filter((part) => part.trim().length > 6).join('\n\n');
+  } finally {
+    try {
+      await worker?.terminate();
+    } finally {
+      await loadingTask.destroy();
+    }
+  }
 }
 
 async function extractImage(file: File, setProgress: (message: string) => void): Promise<string> {
