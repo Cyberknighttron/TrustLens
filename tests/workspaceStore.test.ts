@@ -4,6 +4,7 @@ import {
   REAL_WORKSPACE_KEY,
   emptyWorkspace,
   hasStoredWorkspace,
+  isDemoContentText,
   isDemoRecord,
   loadWorkspace,
   metricRecords,
@@ -92,6 +93,11 @@ beforeEach(() => {
 });
 
 describe('demo record classification', () => {
+  it('classifies content containing the fictional demo domain', () => {
+    expect(isDemoContentText('See demo-meritbridge-scholarship.example')).toBe(true);
+    expect(isDemoContentText('See example.org')).toBe(false);
+  });
+
   it('classifies by explicit isDemo flag', () => {
     expect(isDemoRecord(makeRecord('a', true))).toBe(true);
     expect(isDemoRecord(makeRecord('a', false))).toBe(false);

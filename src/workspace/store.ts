@@ -41,7 +41,7 @@ export function emptyWorkspace(): WorkspaceState {
 
 export function isDemoContentText(text: string | undefined | null): boolean {
   if (!text) return false;
-  return text.includes('DEMO DATA') || /demo-[a-z0-9-]+\\.example/i.test(text);
+  return text.includes('DEMO DATA') || /demo-[a-z0-9-]+\.example/i.test(text);
 }
 
 export function isDemoRecord(record: AnalysisHistoryRecord): boolean {
