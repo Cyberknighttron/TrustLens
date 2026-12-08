@@ -196,7 +196,9 @@ export default function App() {
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [legacyNotice] = useState<string | null>(() =>
     legacyMigration.failed
-      ? 'Workspace migration could not be completed safely. Stored data was retained and workspace autosave is paused.'
+      ? legacyMigration.recovered
+        ? 'Legacy inputs are available in this session, but cleanup could not be completed safely. Original storage was retained and workspace autosave is paused.'
+        : 'Workspace migration could not be completed safely. Stored data was retained and workspace autosave is paused.'
       : legacyMigration.recovered
         ? 'Legacy inputs were recovered into this session. They will disappear after a refresh unless saved elsewhere.'
         : null
@@ -530,36 +532,18 @@ export default function App() {
       whatIfOutcomes,
       includeOriginalClaimText,
     });
-    const matchingIndex = workspace.history.findIndex((record) =>
-      record.report.claimAnalysis?.id === claimResult?.id &&
-      record.report.privacyAnalysis?.id === privacyResult?.id
-    );
-
-    if (matchingIndex >= 0) {
-      const existing = workspace.history[matchingIndex];
-      report.id = existing.report.id;
-      report.generatedAt = existing.report.generatedAt;
-      const history = [...workspace.history];
-      history[matchingIndex] = {
-        ...existing,
-        title: report.title,
-        report,
-      };
-      updateWorkspace({ history });
-    } else {
-      const record: AnalysisHistoryRecord = {
-        id: report.id,
-        title: report.title,
-        createdAt: report.generatedAt,
-        provenance,
-        claimVerdict: claimResult?.verdict ?? 'Not Run',
-        privacyLevel: privacyResult?.overallSensitivity ?? 'Not Run',
-        detectedCategoryCount: privacyResult?.detectedCategories.length ?? selectedCategories.length,
-        isDemo: provenance === 'demo',
-        report,
-      };
-      updateWorkspace({ history: [record, ...workspace.history].slice(0, 12) });
-    }
+    const record: AnalysisHistoryRecord = {
+      id: report.id,
+      title: report.title,
+      createdAt: report.generatedAt,
+      provenance,
+      claimVerdict: claimResult?.verdict ?? 'Not Run',
+      privacyLevel: privacyResult?.overallSensitivity ?? 'Not Run',
+      detectedCategoryCount: privacyResult?.detectedCategories.length ?? selectedCategories.length,
+      isDemo: provenance === 'demo',
+      report,
+    };
+    updateWorkspace({ history: [record, ...workspace.history].slice(0, 12) });
     setStatusNotice('Unified TrustLens Report saved to Recent Analysis Reports.');
   };
 

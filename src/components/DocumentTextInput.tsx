@@ -8,6 +8,7 @@ import { MAX_OCR_PAGES, MAX_PDF_PAGES, validateUploadedFile } from '../workspace
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 interface DocumentTextInputProps {
+  purpose: 'claim' | 'privacy';
   onExtractedText: (text: string) => void;
 }
 
@@ -116,7 +117,7 @@ async function extractImage(file: File, setProgress: (message: string) => void):
   }
 }
 
-export function DocumentTextInput({ onExtractedText }: DocumentTextInputProps) {
+export function DocumentTextInput({ purpose, onExtractedText }: DocumentTextInputProps) {
   const fileInput = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [progress, setProgress] = useState('');
@@ -184,7 +185,7 @@ export function DocumentTextInput({ onExtractedText }: DocumentTextInputProps) {
       </div>
       {error && <p role="alert" className="mt-2 text-xs text-rose-300">{error}</p>}
       <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
-        Files are processed in this browser and are not saved in localStorage. OCR downloads English recognition data; document and image contents are processed locally and are not uploaded.
+        The file is processed in this browser and is not saved in localStorage. OCR downloads English recognition data. {purpose === 'claim' ? 'Extracted text enters the session editor and is sent to the TrustLens backend only if you start claim verification.' : 'Extracted text stays in the session editor and privacy analysis remains local.'}
       </p>
     </section>
   );

@@ -211,7 +211,7 @@ export function ClaimVerificationView({
             </p>
           </div>
 
-          <DocumentTextInput onExtractedText={onChangeInput} />
+          <DocumentTextInput purpose="claim" onExtractedText={onChangeInput} />
 
           {validationError && (
             <div

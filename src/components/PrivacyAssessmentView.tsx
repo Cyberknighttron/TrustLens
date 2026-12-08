@@ -94,7 +94,7 @@ export function PrivacyAssessmentView({
         </p>
 
         <div className="mt-5">
-          <DocumentTextInput onExtractedText={onChangeInput} />
+          <DocumentTextInput purpose="privacy" onExtractedText={onChangeInput} />
         </div>
 
         {/* Presets */}
