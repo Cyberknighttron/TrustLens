@@ -7,6 +7,7 @@ import {
   isDemoRecord,
   loadWorkspace,
   metricRecords,
+  migrateLegacyInputs,
   migrateLegacyWorkspace,
   parseWorkspace,
   saveWorkspace,
@@ -21,6 +22,12 @@ class MemStorage {
   }
   setItem(key: string, value: string): void {
     this.map.set(key, value);
+  }
+  get length(): number {
+    return this.map.size;
+  }
+  key(index: number): string | null {
+    return [...this.map.keys()][index] ?? null;
   }
 }
 
@@ -182,6 +189,58 @@ describe('migration', () => {
     expect(loadWorkspace(DEMO_WORKSPACE_KEY, store).history).toEqual(demoAfterFirst.history);
     expect(loadWorkspace(REAL_WORKSPACE_KEY, store).history).toEqual([]);
   });
+
+  it('recovers separate real/demo inputs, strips only legacy buffers, and preserves reports', () => {
+    const realReport = makeRecord('real-history', false, 'historical real claim');
+    const demoReport = makeRecord('demo-history', true, 'fictional demo claim');
+    store.setItem(REAL_WORKSPACE_KEY, JSON.stringify({
+      ...emptyWorkspace(), claimInput: 'real session claim', privacyInput: 'real policy', history: [realReport],
+    }));
+    store.setItem(DEMO_WORKSPACE_KEY, JSON.stringify({
+      ...emptyWorkspace(), claimInput: 'demo session claim', privacyInput: 'demo policy', history: [demoReport],
+    }));
+
+    const result = migrateLegacyInputs(store);
+    const realSaved = JSON.parse(store.getItem(REAL_WORKSPACE_KEY)!);
+    const demoSaved = JSON.parse(store.getItem(DEMO_WORKSPACE_KEY)!);
+    expect(result.sessionInputs.real).toEqual({ claim: 'real session claim', privacy: 'real policy' });
+    expect(result.sessionInputs.demo).toEqual({ claim: 'demo session claim', privacy: 'demo policy' });
+    expect(result.recovered).toBe(true);
+    expect(result.failed).toBe(false);
+    expect(realSaved).not.toHaveProperty('claimInput');
+    expect(realSaved).not.toHaveProperty('privacyInput');
+    expect(demoSaved).not.toHaveProperty('claimInput');
+    expect(realSaved.history).toEqual([realReport]);
+    expect(demoSaved.history).toEqual([demoReport]);
+  });
+
+  it('retains a malformed known workspace and reports migration failure', () => {
+    store.setItem(REAL_WORKSPACE_KEY, '{invalid');
+    const result = migrateLegacyInputs(store);
+    expect(result.failed).toBe(true);
+    expect(store.getItem(REAL_WORKSPACE_KEY)).toBe('{invalid');
+  });
+
+  it('does not leave a partial migration when a sanitized write fails', () => {
+    class FailingStorage extends MemStorage {
+      failKey: string | null = null;
+      setItem(key: string, value: string) {
+        if (key === this.failKey) throw new Error('quota');
+        super.setItem(key, value);
+      }
+    }
+    const failing = new FailingStorage();
+    const realOriginal = JSON.stringify({ ...emptyWorkspace(), claimInput: 'real raw' });
+    const demoOriginal = JSON.stringify({ ...emptyWorkspace(), privacyInput: 'demo raw' });
+    failing.setItem(REAL_WORKSPACE_KEY, realOriginal);
+    failing.setItem(DEMO_WORKSPACE_KEY, demoOriginal);
+    failing.failKey = DEMO_WORKSPACE_KEY;
+
+    const result = migrateLegacyInputs(failing);
+    expect(result.failed).toBe(true);
+    expect(failing.getItem(REAL_WORKSPACE_KEY)).toBe(realOriginal);
+    expect(failing.getItem(DEMO_WORKSPACE_KEY)).toBe(demoOriginal);
+  });
 });
 
 describe('workspace persistence', () => {
@@ -194,15 +253,23 @@ describe('workspace persistence', () => {
     expect(loadWorkspace(REAL_WORKSPACE_KEY, store)).toEqual(emptyWorkspace());
   });
 
-  it('round-trips a saved workspace', () => {
+  it('persists derived workspace results without raw input buffers', () => {
     const state = {
       ...emptyWorkspace(),
-      claimInput: 'https is a protocol',
+      claimInput: 'https://private.example/user',
+      privacyInput: 'Private policy text',
+      claimResult: makeRecord('active', false, 'https://private.example/user').report.claimAnalysis,
       selectedCategories: ['email' as const],
     };
     saveWorkspace(REAL_WORKSPACE_KEY, state, store);
+    const saved = JSON.parse(store.getItem(REAL_WORKSPACE_KEY)!);
     const loaded = loadWorkspace(REAL_WORKSPACE_KEY, store);
-    expect(loaded.claimInput).toBe('https is a protocol');
+
+    expect(saved).not.toHaveProperty('claimInput');
+    expect(saved).not.toHaveProperty('privacyInput');
+    expect(saved.claimResult.input).toBe('');
+    expect(JSON.stringify(saved)).not.toContain('https://private.example/user');
+    expect(loaded.claimResult?.verdict).toBe('Supported');
     expect(loaded.selectedCategories).toEqual(['email']);
   });
 
@@ -223,11 +290,11 @@ describe('workspace persistence', () => {
     expect(loaded.history[0]).toEqual(historical);
   });
 
-  it('keeps the two workspace keys independent', () => {
-    saveWorkspace(REAL_WORKSPACE_KEY, { ...emptyWorkspace(), claimInput: 'real' }, store);
-    saveWorkspace(DEMO_WORKSPACE_KEY, { ...emptyWorkspace(), claimInput: 'demo' }, store);
-    expect(loadWorkspace(REAL_WORKSPACE_KEY, store).claimInput).toBe('real');
-    expect(loadWorkspace(DEMO_WORKSPACE_KEY, store).claimInput).toBe('demo');
+  it('keeps real and demo derived workspace data independent', () => {
+    saveWorkspace(REAL_WORKSPACE_KEY, { ...emptyWorkspace(), selectedCategories: ['email'] }, store);
+    saveWorkspace(DEMO_WORKSPACE_KEY, { ...emptyWorkspace(), selectedCategories: ['phone'] }, store);
+    expect(loadWorkspace(REAL_WORKSPACE_KEY, store).selectedCategories).toEqual(['email']);
+    expect(loadWorkspace(DEMO_WORKSPACE_KEY, store).selectedCategories).toEqual(['phone']);
   });
 
   it('parseWorkspace tolerates partial or wrong-typed fields', () => {
@@ -238,12 +305,15 @@ describe('workspace persistence', () => {
     expect(parseWorkspace('[]')).toBeNull();
   });
 
-  it('preserves malformed history entries through a workspace save', () => {
+  it('preserves malformed history entries and unknown workspace fields through a save', () => {
     const malformed = { id: 'legacy-fragment', title: 'Preserve' };
-    store.setItem(REAL_WORKSPACE_KEY, JSON.stringify({ ...emptyWorkspace(), history: [malformed] }));
+    const extension = { futureSetting: 'keep this value' };
+    store.setItem(REAL_WORKSPACE_KEY, JSON.stringify({ ...emptyWorkspace(), ...extension, history: [malformed] }));
     const loaded = loadWorkspace(REAL_WORKSPACE_KEY, store);
     saveWorkspace(REAL_WORKSPACE_KEY, loaded, store);
-    expect(JSON.parse(store.getItem(REAL_WORKSPACE_KEY)!).history).toEqual([malformed]);
+    const saved = JSON.parse(store.getItem(REAL_WORKSPACE_KEY)!);
+    expect(saved.history).toEqual([malformed]);
+    expect(saved.futureSetting).toBe(extension.futureSetting);
   });
 });
 

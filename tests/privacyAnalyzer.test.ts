@@ -102,7 +102,8 @@ describe('redaction guardrail', () => {
     const result = analyzePrivacyText(`SSN: ${ssn}`);
     expect(result.redactionTriggered).toBe(true);
     expect(result.redactionNotice).toMatch(/does not redact/i);
-    expect(result.redactionNotice).toMatch(/raw input remains.*localStorage/i);
+    expect(result.redactionNotice).toMatch(/active input is held in app memory/i);
+    expect(result.redactionNotice).toMatch(/derived analysis results may be saved.*localStorage/i);
     expect(result.redactionNotice).toMatch(/TrustLens does not encrypt/i);
     expect(result.redactionNotice).toMatch(/privacy analysis runs locally/i);
     expect(result.redactionNotice).not.toContain(ssn);

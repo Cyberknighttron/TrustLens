@@ -161,6 +161,52 @@ describe('unified report generation', () => {
     expect(report.inferredFindings[0].statement).toContain('Disputed');
   });
 
+  it('excludes raw claim and URL text from default reports and keeps derived assessment', () => {
+    const rawUrl = 'https://private.example/account?id=secret';
+    const report = buildUnifiedReport({
+      ...baseParams,
+      title: `Report for ${rawUrl}`,
+      claimAnalysis: makeClaim({
+        input: rawUrl,
+        inputType: 'url',
+        verdict: 'Inconclusive',
+        subclaims: [{
+          id: 'SC-1', text: rawUrl, verdict: 'Inconclusive', evidenceMatch: 'UNKNOWN',
+          explanation: 'No relevant public sources retrieved for this subclaim.', evidenceMatches: [],
+        }],
+        matchedEvidence: [{
+          evidence: {
+            id: 'LIVE-1', title: 'Public evidence', sourceLabel: 'Example provider',
+            excerpt: 'Independent public source summary.', recordedDate: '2024-01-01',
+            isDemoData: false, provenance: 'real_user', url: 'https://public.example/evidence',
+          },
+          relevance: 'Partially Relevant', matchReason: 'Keyword overlap private account secret',
+        }],
+      }),
+    });
+
+    expect(JSON.stringify(report)).not.toContain(rawUrl);
+    expect(report.title).toBe('TrustLens Claim Assessment');
+    expect(report.claimAnalysis?.input).toBe('');
+    expect(report.claimAnalysis?.verdict).toBe('Inconclusive');
+    expect(report.claimAnalysis?.subclaims[0].text).toContain('original text not retained');
+    expect(report.claimAnalysis?.matchedEvidence[0].evidence.url).toBe('https://public.example/evidence');
+    expect(report.claimAnalysis?.matchedEvidence[0].matchReason).not.toContain('private account secret');
+  });
+
+  it('retains original claim text only when explicit report consent is passed', () => {
+    const claim = makeClaim({ input: 'This is my original claim text' });
+    const defaultReport = buildUnifiedReport({ ...baseParams, claimAnalysis: claim });
+    const retainedReport = buildUnifiedReport({
+      ...baseParams,
+      claimAnalysis: claim,
+      includeOriginalClaimText: true,
+    });
+
+    expect(defaultReport.claimAnalysis?.input).toBe('');
+    expect(retainedReport.claimAnalysis?.input).toBe(claim.input);
+  });
+
   it('buckets detected privacy categories and adds the aggregate-risk finding', () => {
     const report = buildUnifiedReport({
       ...baseParams,

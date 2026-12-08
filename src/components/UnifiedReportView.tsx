@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { CheckCircle2, ExternalLink, FileText, Play, Printer, Save } from 'lucide-react';
 import { UNCERTAINTY_DEFINITIONS } from '../data/sampleDataset';
 import { EvidenceRelevance, UnifiedTrustLensReport } from '../types/trustlens';
@@ -24,7 +25,8 @@ function formatRelevance(relevance: EvidenceRelevance): string {
 interface UnifiedReportViewProps {
   report: UnifiedTrustLensReport;
   isViewingArchived: boolean;
-  onSaveToHistory: () => void;
+  hasOriginalClaimText: boolean;
+  onSaveToHistory: (includeOriginalClaimText: boolean) => void;
   onReturnToLiveWorkspace: () => void;
   onRunScholarshipDemo: () => void;
 }
@@ -32,10 +34,14 @@ interface UnifiedReportViewProps {
 export function UnifiedReportView({
   report,
   isViewingArchived,
+  hasOriginalClaimText,
   onSaveToHistory,
   onReturnToLiveWorkspace,
   onRunScholarshipDemo,
 }: UnifiedReportViewProps) {
+  const [includeOriginalClaimText, setIncludeOriginalClaimText] = useState(false);
+  useEffect(() => setIncludeOriginalClaimText(false), [report.id]);
+
   const handlePrint = () => {
     window.print();
   };
@@ -65,15 +71,33 @@ export function UnifiedReportView({
               <span>Return to Live Workspace</span>
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={onSaveToHistory}
-              disabled={!hasAnyAnalysis}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap"
-            >
-              <Save className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Save to Recent Reports</span>
-            </button>
+            <div className="flex flex-col gap-2">
+              {report.claimAnalysis && hasOriginalClaimText && (
+                <div className="max-w-xs">
+                  <label className="flex items-start gap-2 text-xs text-slate-200">
+                    <input
+                      type="checkbox"
+                      checked={includeOriginalClaimText}
+                      onChange={(event) => setIncludeOriginalClaimText(event.target.checked)}
+                      className="mt-0.5 accent-blue-500"
+                    />
+                    <span>Include original claim text in saved report</span>
+                  </label>
+                  <p className="ml-5 mt-1 text-[11px] leading-relaxed text-slate-400">
+                    If selected, the original claim text is stored in this report in browser localStorage. This is separate from external evidence retrieval consent.
+                  </p>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => onSaveToHistory(includeOriginalClaimText)}
+                disabled={!hasAnyAnalysis}
+                className="inline-flex items-center gap-1.5 self-start rounded-lg border border-slate-700 bg-slate-800/70 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+              >
+                <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Save to Recent Reports</span>
+              </button>
+            </div>
           )}
 
           <button
@@ -139,12 +163,14 @@ export function UnifiedReportView({
             organizational behavior.
           </p>
           <p className="mt-2 text-xs leading-relaxed text-slate-400 print-muted">
-            Data handling: Active raw input buffers are held in app memory and are not saved by
-            workspace autosave. Claim analysis results and saved reports may still retain claim text
-            in browser localStorage, which TrustLens does not encrypt. Claim text and subclaims are
-            sent to the app backend, and derived search terms go to Wikipedia and DuckDuckGo. Privacy
-            policy/form text is analyzed locally and is not sent through the evidence retrieval API;
-            derived privacy results remain saved locally.
+            Data handling: Active input buffers and extracted document text are held in app memory.
+            Claim text and subclaims are sent to the TrustLens backend when verification starts;
+            derived search terms go to Wikipedia and DuckDuckGo. Privacy policy/form text and uploaded
+            files are processed in this browser and are not sent through evidence retrieval. Derived
+            results and reports may be saved in browser localStorage, which TrustLens does not encrypt.
+            New claim results and reports exclude original claim text by default; an individual report
+            can explicitly opt in to storing it. Older historical reports may still contain claim text.
+            Automated privacy analysis is not a legal compliance assessment.
           </p>
         </section>
 
@@ -192,7 +218,7 @@ export function UnifiedReportView({
               <div>
                 <p className="font-medium text-slate-400 print-muted">Original Statement / URL</p>
                 <p className="mt-1 text-sm text-slate-200 print-heading">
-                  {report.claimAnalysis.input}
+                  {report.claimAnalysis.input || 'Original claim text was not retained.'}
                 </p>
               </div>
               <div>

@@ -11,6 +11,7 @@ import {
   Search,
 } from 'lucide-react';
 import { CLAIM_PRESETS } from '../data/sampleDataset';
+import { DocumentTextInput } from './DocumentTextInput';
 import {
   ClaimAnalysisResult,
   ClaimVerificationMode,
@@ -206,9 +207,11 @@ export function ClaimVerificationView({
               className="w-full rounded-lg border border-slate-700 bg-[#0B1120] px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
             <p className="mt-1.5 rounded-lg border border-blue-500/25 bg-blue-500/5 px-3 py-2.5 text-[11px] leading-relaxed text-slate-300">
-              Claim text and decomposed subclaims are sent to the TrustLens backend for evidence retrieval. The backend derives search terms and sends them to Wikipedia and DuckDuckGo; it does not crawl the submitted page. Search summaries provide context, not proof. The active input buffer is held in app memory and is not saved by workspace autosave. Claim analysis results and saved reports may still retain claim text in browser localStorage, which TrustLens does not encrypt. Avoid confidential information unless you understand this handling.
+              Claim text and decomposed subclaims stay in app memory until you start verification, then are sent to the TrustLens backend. The backend derives search terms sent to Wikipedia and DuckDuckGo; it does not crawl the submitted page. Search summaries provide context, not proof. New saved analysis results and reports exclude original claim text by default. You can opt in for an individual report to keep the original claim text in browser localStorage. That choice is separate from external evidence retrieval. LocalStorage is not encrypted, and older historical reports may still contain claim text.
             </p>
           </div>
+
+          <DocumentTextInput onExtractedText={onChangeInput} />
 
           {validationError && (
             <div
@@ -356,7 +359,7 @@ export function ClaimVerificationView({
             <div>
               <p className="text-xs font-medium text-slate-400">Original Claim / URL</p>
               <p className="mt-1 rounded-lg border border-slate-800/90 bg-[#0B1120] px-3.5 py-2.5 text-sm text-slate-200">
-                {result.input}
+                {result.input || 'Original claim text was not retained.'}
               </p>
             </div>
 

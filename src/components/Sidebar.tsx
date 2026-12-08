@@ -110,7 +110,7 @@ export function Sidebar({
       <div className="border-t border-slate-800/80 pt-4 px-2 space-y-2">
         <p className="text-xs font-medium text-slate-300">Data Handling</p>
         <p className="text-xs leading-relaxed text-slate-400">
-          Active raw input buffers are held in app memory and are not saved by workspace autosave. Claim analysis results and saved reports may still retain claim text in browser localStorage, which TrustLens does not encrypt. Claim text and subclaims go to the app backend; derived search terms are sent to Wikipedia and DuckDuckGo. Privacy text is analyzed locally and is not sent through that API. Derived privacy results remain saved locally. Avoid confidential information unless you accept this handling.
+          Input buffers and extracted file text are held in app memory. Claim text and subclaims are sent to the backend when verification starts; derived search terms go to Wikipedia and DuckDuckGo. Privacy text and uploaded files are processed locally. Derived results and reports may be saved in unencrypted browser localStorage. New claim results and reports exclude original claim text by default; an individual report can explicitly opt in. Older reports may still contain it. Privacy analysis is not a legal compliance assessment.
         </p>
       </div>
     </div>

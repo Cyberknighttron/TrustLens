@@ -6,6 +6,7 @@ import {
   UnifiedTrustLensReport,
   WhatIfScenarioOutcome,
 } from '../types/trustlens';
+import { claimAnalysisForReport, safeClaimReportTitle } from '../workspace/claimRetention';
 
 let reportSequence = 0;
 
@@ -16,8 +17,12 @@ export function buildUnifiedReport(params: {
   claimAnalysis: ClaimAnalysisResult | null;
   privacyAnalysis: PrivacyAnalysisResult | null;
   whatIfOutcomes: WhatIfScenarioOutcome[];
+  includeOriginalClaimText?: boolean;
 }): UnifiedTrustLensReport {
-  const { title, isDemoScenario, claimAnalysis, privacyAnalysis, whatIfOutcomes } = params;
+  const { title, isDemoScenario, privacyAnalysis, whatIfOutcomes } = params;
+  const claimAnalysis = params.claimAnalysis
+    ? claimAnalysisForReport(params.claimAnalysis, params.includeOriginalClaimText === true)
+    : null;
   const provenance = params.provenance ?? (isDemoScenario || claimAnalysis?.provenance === 'demo' ? 'demo' : 'real_user');
 
   const confirmedFindings: ReportFindingItem[] = [];
@@ -158,7 +163,7 @@ export function buildUnifiedReport(params: {
 
   return {
     id: `RPT-${Date.now().toString(36).toUpperCase()}-${(++reportSequence).toString(36).toUpperCase()}`,
-    title,
+    title: safeClaimReportTitle(title, params.claimAnalysis, params.includeOriginalClaimText === true),
     generatedAt: new Date().toISOString(),
     provenance,
     isDemoScenario: provenance === 'demo' || isDemoScenario,

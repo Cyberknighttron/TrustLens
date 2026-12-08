@@ -174,7 +174,9 @@ export function DashboardView({
 
             {activeClaim ? (
               <div className="mt-3 space-y-2">
-                <p className="text-xs text-slate-400 line-clamp-2">{activeClaim.input}</p>
+                <p className="text-xs text-slate-400 line-clamp-2">
+                  {activeClaim.input || 'Original claim text was not retained.'}
+                </p>
                 <p className="text-xs leading-relaxed text-slate-300 line-clamp-3">
                   {activeClaim.explanation}
                 </p>

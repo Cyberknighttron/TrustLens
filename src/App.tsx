@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FlaskConical, Menu, RotateCcw } from 'lucide-react';
+import { FlaskConical, Menu, Moon, RotateCcw, Sun } from 'lucide-react';
 import { ClaimVerificationView } from './components/ClaimVerificationView';
 import { DashboardView } from './components/DashboardView';
 import { MethodologyView } from './components/MethodologyView';
@@ -13,7 +13,7 @@ import { analyzePrivacyText } from './engine/privacyAnalyzer';
 import { buildUnifiedReport } from './engine/reportBuilder';
 import { runWhatIfScenarios } from './engine/whatIfEngine';
 import { isDemoContentText } from './workspace/store';
-import { emptySessionInputs, updateSessionInput } from './workspace/sessionInputs';
+import { updateSessionInput } from './workspace/sessionInputs';
 import type { SessionInputField } from './workspace/sessionInputs';
 import {
   AppMode,
@@ -24,6 +24,7 @@ import {
   hasStoredWorkspace,
   loadWorkspace,
   metricRecords,
+  migrateLegacyInputs,
   migrateLegacyWorkspace,
   saveWorkspace,
 } from './workspace/store';
@@ -172,24 +173,34 @@ function computeSensitivityForCategories(ids: DataCategoryId[]): SensitivityLeve
 }
 
 export default function App() {
-  // Migrate before loading either workspace so the first render sees separated data.
+  const [legacyMigration] = useState(() => migrateLegacyInputs());
   const [realWorkspace, setRealWorkspace] = useState<WorkspaceState>(() => {
-    migrateLegacyWorkspace();
+    if (!legacyMigration.failed) migrateLegacyWorkspace();
     return loadWorkspace(REAL_WORKSPACE_KEY);
   });
 
   // Mode always starts in Real Analysis; Demo Mode is explicitly entered.
   // On reload the user returns to the Real workspace, which persists separately.
   const [mode, setMode] = useState<AppMode>('real');
+  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
+    document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
+  );
   const [demoWorkspace, setDemoWorkspace] = useState<WorkspaceState | null>(() =>
     hasStoredWorkspace(DEMO_WORKSPACE_KEY) ? loadWorkspace(DEMO_WORKSPACE_KEY) : null
   );
 
-  const [sessionInputs, setSessionInputs] = useState(emptySessionInputs);
+  const [sessionInputs, setSessionInputs] = useState(() => legacyMigration.sessionInputs);
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [archivedReport, setArchivedReport] = useState<UnifiedTrustLensReport | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [legacyNotice] = useState<string | null>(() =>
+    legacyMigration.failed
+      ? 'Workspace migration could not be completed safely. Stored data was retained and workspace autosave is paused.'
+      : legacyMigration.recovered
+        ? 'Legacy inputs were recovered into this session. They will disappear after a refresh unless saved elsewhere.'
+        : null
+  );
   const [confirmingReset, setConfirmingReset] = useState(false);
 
   const isDemoMode = mode === 'demo';
@@ -209,14 +220,23 @@ export default function App() {
     }
   };
 
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem('trustlens_theme', theme);
+    } catch {
+      // Theme still applies for the current session when storage is unavailable.
+    }
+  }, [theme]);
+
   // Persist each workspace under its own key.
   useEffect(() => {
-    if (!isDemoMode) saveWorkspace(REAL_WORKSPACE_KEY, realWorkspace);
-  }, [isDemoMode, realWorkspace]);
+    if (!legacyMigration.failed && !isDemoMode) saveWorkspace(REAL_WORKSPACE_KEY, realWorkspace);
+  }, [isDemoMode, realWorkspace, legacyMigration.failed]);
 
   useEffect(() => {
-    if (isDemoMode && demoWorkspace) saveWorkspace(DEMO_WORKSPACE_KEY, demoWorkspace);
-  }, [isDemoMode, demoWorkspace]);
+    if (!legacyMigration.failed && isDemoMode && demoWorkspace) saveWorkspace(DEMO_WORKSPACE_KEY, demoWorkspace);
+  }, [isDemoMode, demoWorkspace, legacyMigration.failed]);
 
   useEffect(() => {
     if (!statusNotice) return;
@@ -259,9 +279,7 @@ export default function App() {
 
   const liveReport = useMemo(() => {
     const customTitle = claimResult
-      ? `TrustLens Analysis — ${claimResult.input.slice(0, 48)}${
-          claimResult.input.length > 48 ? '...' : ''
-        }`
+      ? 'TrustLens Claim Assessment Report'
       : privacyResult
         ? 'TrustLens Privacy Risk Assessment Report'
         : isDemoMode
@@ -288,7 +306,8 @@ export default function App() {
     nextCats: DataCategoryId[],
     deletionDisclosed: boolean,
     customTitle?: string,
-    isDemoFlag = false
+    isDemoFlag = false,
+    includeOriginalClaimText = false
   ) => {
     const outcomes = runWhatIfScenarios({
       detectedCategoryIds: nextCats,
@@ -297,11 +316,7 @@ export default function App() {
       claimAnalysis: nextClaim,
     });
 
-    const title =
-      customTitle ??
-      (nextClaim
-        ? `Analysis: ${nextClaim.input.slice(0, 46)}${nextClaim.input.length > 46 ? '...' : ''}`
-        : 'Privacy Notice Assessment');
+    const title = customTitle ?? (nextClaim ? 'Claim Assessment Report' : 'Privacy Notice Assessment');
 
     const provenance: DataProvenance = isDemoFlag || isDemoMode || nextClaim?.provenance === 'demo' || nextPrivacy?.provenance === 'demo'
       ? 'demo'
@@ -313,6 +328,7 @@ export default function App() {
       claimAnalysis: nextClaim,
       privacyAnalysis: nextPrivacy,
       whatIfOutcomes: outcomes,
+      includeOriginalClaimText,
     });
 
     const record: AnalysisHistoryRecord = {
@@ -501,15 +517,49 @@ export default function App() {
     setStatusNotice('Returned to Real Analysis. Your workspace is exactly as you left it.');
   };
 
-  const handleSaveCurrentReport = () => {
-    appendReportToHistory(
-      claimResult,
-      privacyResult,
-      selectedCategories,
-      hasDeletionDisclosed,
-      liveReport.title,
-      liveReport.isDemoScenario
+  const handleSaveCurrentReport = (includeOriginalClaimText: boolean) => {
+    const provenance: DataProvenance = isDemoMode || claimResult?.provenance === 'demo' || privacyResult?.provenance === 'demo'
+      ? 'demo'
+      : 'real_user';
+    const report = buildUnifiedReport({
+      title: liveReport.title,
+      provenance,
+      isDemoScenario: provenance === 'demo',
+      claimAnalysis: claimResult,
+      privacyAnalysis: privacyResult,
+      whatIfOutcomes,
+      includeOriginalClaimText,
+    });
+    const matchingIndex = workspace.history.findIndex((record) =>
+      record.report.claimAnalysis?.id === claimResult?.id &&
+      record.report.privacyAnalysis?.id === privacyResult?.id
     );
+
+    if (matchingIndex >= 0) {
+      const existing = workspace.history[matchingIndex];
+      report.id = existing.report.id;
+      report.generatedAt = existing.report.generatedAt;
+      const history = [...workspace.history];
+      history[matchingIndex] = {
+        ...existing,
+        title: report.title,
+        report,
+      };
+      updateWorkspace({ history });
+    } else {
+      const record: AnalysisHistoryRecord = {
+        id: report.id,
+        title: report.title,
+        createdAt: report.generatedAt,
+        provenance,
+        claimVerdict: claimResult?.verdict ?? 'Not Run',
+        privacyLevel: privacyResult?.overallSensitivity ?? 'Not Run',
+        detectedCategoryCount: privacyResult?.detectedCategories.length ?? selectedCategories.length,
+        isDemo: provenance === 'demo',
+        report,
+      };
+      updateWorkspace({ history: [record, ...workspace.history].slice(0, 12) });
+    }
     setStatusNotice('Unified TrustLens Report saved to Recent Analysis Reports.');
   };
 
@@ -567,6 +617,15 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
+              aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800"
+            >
+              {theme === 'light' ? <Moon className="h-3.5 w-3.5" aria-hidden="true" /> : <Sun className="h-3.5 w-3.5" aria-hidden="true" />}
+              <span className="hidden sm:inline">{theme === 'light' ? 'Dark mode' : 'Light mode'}</span>
+            </button>
             {isDemoMode ? (
               <>
                 {confirmingReset ? (
@@ -627,6 +686,16 @@ export default function App() {
               className="mx-auto max-w-6xl rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-2.5 text-xs font-medium text-blue-200"
             >
               {statusNotice}
+            </div>
+          </div>
+        )}
+        {legacyNotice && (
+          <div className="no-print px-4 pt-4 sm:px-6 lg:px-8">
+            <div
+              role="status"
+              className="mx-auto max-w-6xl rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs font-medium text-amber-100"
+            >
+              {legacyNotice}
             </div>
           </div>
         )}
@@ -761,6 +830,7 @@ export default function App() {
               <UnifiedReportView
                 report={archivedReport ?? liveReport}
                 isViewingArchived={archivedReport !== null}
+                hasOriginalClaimText={Boolean(claimResult?.input)}
                 onSaveToHistory={handleSaveCurrentReport}
                 onReturnToLiveWorkspace={() => setArchivedReport(null)}
                 onRunScholarshipDemo={handleRunScholarshipDemo}

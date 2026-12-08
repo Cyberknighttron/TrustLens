@@ -8,6 +8,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { PRIVACY_FORM_PRESETS } from '../data/sampleDataset';
+import { DocumentTextInput } from './DocumentTextInput';
 import { PrivacyAnalysisResult } from '../types/trustlens';
 import { SensitivityIndicator, UncertaintyTag } from './UncertaintyTag';
 
@@ -89,8 +90,12 @@ export function PrivacyAssessmentView({
         </div>
 
         <p className="mt-4 rounded-lg border border-blue-500/25 bg-blue-500/5 px-3.5 py-3 text-xs leading-relaxed text-slate-300">
-          Privacy policy and form text is analyzed locally in this browser and is not sent through the evidence retrieval API. The active raw input buffer is held in app memory and is not saved by workspace autosave; it will not be restored after a page reload. Derived analysis results remain saved in this workspace&apos;s browser localStorage, which TrustLens does not encrypt. Avoid submitting confidential information unless you understand this handling.
+          Privacy policy and form text is analyzed locally and is not sent through the evidence retrieval API. Uploaded PDFs and images are processed in this browser; extracted text remains in the session input buffer. Derived analysis results and reports may be saved in browser localStorage, which TrustLens does not encrypt. Automated results are heuristic and do not establish legal compliance. Avoid confidential information unless you understand this handling.
         </p>
+
+        <div className="mt-5">
+          <DocumentTextInput onExtractedText={onChangeInput} />
+        </div>
 
         {/* Presets */}
         <div className="mt-5">
