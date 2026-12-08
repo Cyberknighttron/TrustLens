@@ -1,4 +1,7 @@
 allowBuilds:
+  "@google/genai": false # dyad-auto-denied
+  protobufjs: false # dyad-auto-denied
+  tesseract.js: false # dyad-auto-denied
   # dyad-default-allow-builds begin
   # dyad-default-allow-builds-schema=v1
   # dyad-default-allow-builds-data-version=2026-07-08.1
