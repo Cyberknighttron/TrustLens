@@ -59,6 +59,21 @@ describe('privacy category detection', () => {
     const result = analyzePrivacyText('Enter your home address for delivery.');
     expect(result.detectedCategories.some((c) => c.categoryId === 'address')).toBe(true);
   });
+
+  it('does not detect the Government ID token inside unrelated words', () => {
+    for (const word of ['marketing', 'hosting', 'listing']) {
+      const result = analyzePrivacyText(`Our ${word} partners process service information.`);
+      expect(result.detectedCategories.some((category) => category.categoryId === 'government_id')).toBe(false);
+      expect(result.overallSensitivity).not.toBe('Critical');
+    }
+  });
+
+  it('detects Government ID identifiers as whole terms and phrases', () => {
+    for (const text of ['Provide your TIN.', 'Enter your SSN.', 'Upload your passport.']) {
+      const result = analyzePrivacyText(text);
+      expect(result.detectedCategories.some((category) => category.categoryId === 'government_id')).toBe(true);
+    }
+  });
 });
 
 describe('privacy risk scoring', () => {
@@ -139,6 +154,30 @@ describe('missing disclosure detection', () => {
       'We retain data for 30 days. We never sell data to third parties. You may withdraw consent or opt out anytime. Data is encrypted with TLS.'
     );
     expect(result.missingDisclosures).toHaveLength(0);
+  });
+
+  it('recognizes explicit statements that data is not shared with third parties', () => {
+    const result = analyzePrivacyText('We do not share your data with third parties.');
+    expect(result.missingDisclosures).not.toContain('Third-party sharing and partner transfer scope');
+  });
+
+  it('recognizes explicit positive third-party sharing disclosures', () => {
+    const result = analyzePrivacyText('We may share usage data with advertising partners and data brokers.');
+    expect(result.missingDisclosures).not.toContain('Third-party sharing and partner transfer scope');
+  });
+
+  it('keeps partner scope unknown when sharing language is ambiguous', () => {
+    const result = analyzePrivacyText('We may share your information.');
+    expect(result.missingDisclosures).toContain('Third-party sharing and partner transfer scope');
+  });
+
+  it('flags indefinite retention and unguaranteed deletion as an explained risk', () => {
+    const result = analyzePrivacyText('We retain your information indefinitely. Deletion is not guaranteed.');
+    const retentionFinding = result.findings.find((finding) => finding.id === 'PF-INF-RET');
+    expect(retentionFinding?.uncertainty).toBe('INFERRED');
+    expect(retentionFinding?.statement).toMatch(/retained indefinitely/i);
+    expect(retentionFinding?.statement).toMatch(/deletion is not guaranteed/i);
+    expect(retentionFinding?.statement).toMatch(/not a legal compliance determination/i);
   });
 
   it('always emits an INFERRED aggregate-risk finding when categories are detected', () => {

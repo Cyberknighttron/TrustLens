@@ -218,6 +218,19 @@ describe('unified report generation', () => {
     expect(report.unknownFindings.some((f) => f.statement.includes('retention'))).toBe(true);
   });
 
+  it('includes explicit retention-risk analysis in the report without a legal conclusion', () => {
+    const privacy = makePrivacy({
+      findings: [{
+        id: 'PF-INF-RET',
+        statement: 'The text states that information is retained indefinitely; this is not a legal compliance determination.',
+        uncertainty: 'INFERRED',
+        rationale: 'Explicit retention language limits practical reversibility.',
+      }],
+    });
+    const report = buildUnifiedReport({ ...baseParams, privacyAnalysis: privacy });
+    expect(report.inferredFindings.some((finding) => finding.statement.includes('retained indefinitely'))).toBe(true);
+  });
+
   it('buckets scenario findings by their uncertainty label', () => {
     const report = buildUnifiedReport({
       ...baseParams,

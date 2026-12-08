@@ -11,7 +11,9 @@ import {
   migrateLegacyInputs,
   migrateLegacyWorkspace,
   parseWorkspace,
+  provenanceMatchesMode,
   saveWorkspace,
+  workspaceModeForProvenance,
   splitLegacyHistory,
 } from '../src/workspace/store';
 import type { AnalysisHistoryRecord } from '../src/types/trustlens';
@@ -172,6 +174,22 @@ describe('migration', () => {
     expect(loadWorkspace(REAL_WORKSPACE_KEY, store).history).toEqual([]);
   });
 
+  it('moves active demo-derived claim results out of the real workspace and preserves history', () => {
+    const activeClaim = makeRecord('active-demo', true).report.claimAnalysis;
+    const historicalDemo = makeRecord('historical-demo', true);
+    store.setItem(REAL_WORKSPACE_KEY, JSON.stringify({
+      ...emptyWorkspace(),
+      claimResult: activeClaim,
+      history: [historicalDemo],
+    }));
+
+    migrateLegacyWorkspace(store);
+
+    expect(loadWorkspace(REAL_WORKSPACE_KEY, store).claimResult).toBeNull();
+    expect(loadWorkspace(DEMO_WORKSPACE_KEY, store).claimResult?.id).toBe('active-demo');
+    expect(loadWorkspace(DEMO_WORKSPACE_KEY, store).history.map((record) => record.id)).toEqual(['historical-demo']);
+  });
+
   it('leaves a malformed legacy save untouched', () => {
     store.setItem(REAL_WORKSPACE_KEY, '{not valid json');
     migrateLegacyWorkspace(store);
@@ -324,6 +342,14 @@ describe('workspace persistence', () => {
 });
 
 describe('metric isolation', () => {
+  it('routes demo provenance to Demo and filters active results by the same mode rule', () => {
+    expect(workspaceModeForProvenance('demo')).toBe('demo');
+    expect(workspaceModeForProvenance('real_user')).toBe('real');
+    expect(provenanceMatchesMode('demo', 'real')).toBe(false);
+    expect(provenanceMatchesMode('real_user', 'real')).toBe(true);
+    expect(provenanceMatchesMode('demo', 'demo')).toBe(true);
+  });
+
   it('excludes demo records from real-mode metrics', () => {
     const history = [makeRecord('user-1', false), makeRecord('demo-1', true)];
     expect(metricRecords(history, 'real').map((r) => r.id)).toEqual(['user-1']);

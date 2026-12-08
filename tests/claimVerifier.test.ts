@@ -40,12 +40,14 @@ describe('decomposeClaims', () => {
     expect(result.some((c) => c.toLowerCase().includes('full name required'))).toBe(true);
   });
 
-  it('splits compound sentences joined by and', () => {
-    const result = decomposeClaims('The service is free and the data is shared widely');
-    expect(result.length).toBe(2);
+  it('preserves compound sentences joined by and instead of splitting their meaning', () => {
+    const input = 'The service is free and the data is shared widely';
+    const result = decomposeClaims(input);
+
+    expect(result).toEqual([input]);
   });
 
-  it('preserves "between X and Y" pairs from compound splitting', () => {
+  it('preserves "between X and Y" pairs', () => {
     const result = decomposeClaims('Data flows between the server and the browser');
     expect(result).toHaveLength(1);
   });
@@ -87,10 +89,11 @@ describe('analyzeClaimAgainstDemoDataset', () => {
       'QuickLoan (demo-quickloan-relief.example) requires a processing deposit via wire transfer.',
       'MeritBridge portal promises data is never shared with third parties and deleted immediately.',
     ];
+
     for (const input of inputs) {
       const result = analyzeClaimAgainstDemoDataset(input);
       expect(result.evidenceMatchStatus).not.toBe('CONFIRMED');
-      expect(result.evidenceMatchStatus === 'INFERRED' || result.evidenceMatchStatus === 'UNKNOWN').toBe(true);
+      expect(['INFERRED', 'UNKNOWN']).toContain(result.evidenceMatchStatus);
     }
   });
 
@@ -146,22 +149,101 @@ describe('analyzeClaimWithLiveFallback', () => {
     expect(result.retrievalStatus).toMatch(/Demo Dataset Only/i);
   });
 
-  it('marks an ordinary user claim as real_user when live retrieval succeeds', async () => {
+  it('marks an ordinary user claim as real_user when live retrieval succeeds without claiming semantic verification', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ status: 'ok', message: 'retrieved', items: [{
-        id: 'live-1', title: 'TLS', url: 'https://example.org', summary: 'TLS encrypts web traffic with certificates', provider: 'Public source', retrievedAt: new Date(0).toISOString(),
-      }] }),
+      json: async () => ({
+        status: 'ok',
+        message: 'retrieved',
+        items: [{
+          id: 'live-1',
+          title: 'TLS',
+          url: 'https://example.org',
+          summary: 'TLS encrypts web traffic with certificates',
+          provider: 'Public source',
+          retrievedAt: new Date(0).toISOString(),
+        }],
+      }),
     }));
-    const result = await analyzeClaimWithLiveFallback('TLS encrypts web traffic with certificates');
+
+    const result = await analyzeClaimWithLiveFallback(
+      'TLS encrypts web traffic with certificates'
+    );
+
     expect(result.provenance).toBe('real_user');
     expect(result.sourceMode).toBe('Live Evidence Retrieval');
     expect(result.matchedEvidence[0].evidence.provenance).toBe('real_user');
+
+    // Keyword overlap is not sufficient to establish semantic support.
+    expect(result.verdict).toBe('Inconclusive');
+    expect(result.evidenceMatchStatus).toBe('INFERRED');
+    expect(result.matchedEvidence.some((match) => match.relevance === 'Supports')).toBe(false);
+    expect(result.matchedEvidence.some((match) => match.relevance === 'Disputes')).toBe(false);
+  });
+
+  it('decodes HTML entities in retrieved evidence before exposing excerpts', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        status: 'ok',
+        message: 'retrieved',
+        items: [{
+          id: 'earth-1',
+          title: 'Earth&#039;s orbit',
+          url: 'https://example.org/earth',
+          summary: 'Earth&#039;s orbit is elliptical.',
+          provider: 'Public source',
+          retrievedAt: new Date(0).toISOString(),
+        }],
+      }),
+    }));
+
+    const result = await analyzeClaimWithLiveFallback("Earth's orbit is elliptical.");
+
+    expect(result.matchedEvidence[0].evidence.title).toBe("Earth's orbit");
+    expect(result.matchedEvidence[0].evidence.excerpt).toBe("Earth's orbit is elliptical.");
+  });
+
+  it('does not treat topical climate-change overlap as support for a specific causal claim', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        status: 'ok',
+        message: 'retrieved',
+        items: [{
+          id: 'climate-1',
+          title: 'Climate change causes and effects',
+          url: 'https://example.org/climate',
+          summary: 'Climate change describes long-term shifts in temperatures. Causes include human activity and natural solar variation; effects include warming.',
+          provider: 'Public source',
+          retrievedAt: new Date(0).toISOString(),
+        }],
+      }),
+    }));
+
+    const claims = [
+      'Climate change is entirely caused by natural solar variations.',
+      'Solar variations alone cause climate change.',
+    ];
+
+    for (const claim of claims) {
+      const result = await analyzeClaimWithLiveFallback(claim);
+
+      expect(result.verdict).toBe('Inconclusive');
+      expect(result.evidenceMatchStatus).toBe('INFERRED');
+      expect(result.matchedEvidence.some((match) => match.relevance === 'Supports')).toBe(false);
+      expect(result.matchedEvidence.some((match) => match.relevance === 'Disputes')).toBe(false);
+      expect(result.explanation).toMatch(/topical overlap|keyword matching/i);
+    }
   });
 
   it('marks a live retrieval failure fallback as demo-derived', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
-    const result = await analyzeClaimWithLiveFallback('Ordinary user-submitted statement for testing');
+
+    const result = await analyzeClaimWithLiveFallback(
+      'Ordinary user-submitted statement for testing'
+    );
+
     expect(result.provenance).toBe('demo');
     expect(result.sourceMode).toBe('Demo Fallback Dataset');
     expect(result.verificationBoundary).toMatch(/fictional DEMO DATA/i);
