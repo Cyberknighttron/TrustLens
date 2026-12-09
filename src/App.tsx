@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Menu, RotateCcw, Sun, Moon } from 'lucide-react';
+import { Menu, Sun, Moon } from 'lucide-react';
 import { ClaimVerificationView } from './components/ClaimVerificationView';
 import { DashboardView } from './components/DashboardView';
 import { MethodologyView } from './components/MethodologyView';
@@ -7,16 +7,14 @@ import { PrivacyAssessmentView } from './components/PrivacyAssessmentView';
 import { NavSection, Sidebar } from './components/Sidebar';
 import { UnifiedReportView } from './components/UnifiedReportView';
 import { WhatIfView } from './components/WhatIfView';
-import { CLAIM_PRESETS, PRIVACY_FORM_PRESETS } from './data/sampleDataset';
 import { analyzeClaimWithLiveFallback } from './engine/claimVerifier';
 import { analyzePrivacyText } from './engine/privacyAnalyzer';
 import { buildUnifiedReport } from './engine/reportBuilder';
 import { runWhatIfScenarios } from './engine/whatIfEngine';
-import { isDemoContentText } from './workspace/store';
 import {
   REAL_WORKSPACE_KEY,
   WorkspaceState,
-  hasStoredWorkspace,
+  isDemoContentText,
   loadWorkspace,
   metricRecords,
   migrateLegacyWorkspace,
@@ -25,9 +23,9 @@ import {
 import {
   AnalysisHistoryRecord,
   ClaimAnalysisResult,
-  DataProvenance,
   ClaimVerificationMode,
   DataCategoryId,
+  DataProvenance,
   PrivacyAnalysisResult,
   SensitivityLevel,
   UnifiedTrustLensReport,
@@ -70,7 +68,6 @@ function computeSensitivityForCategories(ids: DataCategoryId[]): SensitivityLeve
 }
 
 export default function App() {
-  // Load workspace from localStorage
   const [workspace, setWorkspace] = useState<WorkspaceState>(() => {
     migrateLegacyWorkspace();
     return loadWorkspace(REAL_WORKSPACE_KEY);
@@ -87,7 +84,6 @@ export default function App() {
     setWorkspace((prev) => ({ ...prev, ...patch }));
   };
 
-  // Persist workspace to localStorage
   useEffect(() => {
     saveWorkspace(REAL_WORKSPACE_KEY, workspace);
   }, [workspace]);
@@ -131,7 +127,11 @@ export default function App() {
         ? 'TrustLens Privacy Risk Assessment Report'
         : 'TrustLens Workspace Report';
 
-    const isDemo = claimResult?.provenance === 'demo' || privacyResult?.provenance === 'demo' || isDemoContentText(claimResult?.input) || isDemoContentText(privacyInput);
+    const isDemo =
+      claimResult?.provenance === 'demo' ||
+      privacyResult?.provenance === 'demo' ||
+      isDemoContentText(claimResult?.input) ||
+      isDemoContentText(privacyInput);
 
     return buildUnifiedReport({
       provenance: isDemo ? 'demo' : 'real_user',
@@ -141,7 +141,7 @@ export default function App() {
       privacyAnalysis: privacyResult,
       whatIfOutcomes,
     });
-  }, [claimResult, privacyResult, whatIfOutcomes, claimInput, privacyInput]);
+  }, [claimResult, privacyResult, whatIfOutcomes, privacyInput]);
 
   const appendReportToHistory = (
     nextClaim: ClaimAnalysisResult | null,
@@ -164,9 +164,11 @@ export default function App() {
         ? `Analysis: ${nextClaim.input.slice(0, 46)}${nextClaim.input.length > 46 ? '...' : ''}`
         : 'Privacy Notice Assessment');
 
-    const provenance: DataProvenance = isDemoFlag || nextClaim?.provenance === 'demo' || nextPrivacy?.provenance === 'demo'
-      ? 'demo'
-      : 'real_user';
+    const provenance: DataProvenance =
+      isDemoFlag || nextClaim?.provenance === 'demo' || nextPrivacy?.provenance === 'demo'
+        ? 'demo'
+        : 'real_user';
+
     const report = buildUnifiedReport({
       title,
       provenance,
@@ -194,8 +196,7 @@ export default function App() {
   };
 
   const handleAnalyzeClaim = async (input: string, analysisMode: ClaimVerificationMode = 'auto') => {
-    const analyzed = await analyzeClaimWithLiveFallback(input, analysisMode);
-    const res = analyzed;
+    const res = await analyzeClaimWithLiveFallback(input, analysisMode);
     updateWorkspace({ claimResult: res });
     setArchivedReport(null);
     appendReportToHistory(
@@ -268,9 +269,6 @@ export default function App() {
     setStatusNotice('What-If simulator synced with active Privacy Assessment.');
   };
 
-  const handleRunScholarshipDemo = () => {
-    const claimRes = analyzeClaimAgainstDemoDataset(SCHOLARSHIP_DEMO_SCENARIO.claimText);
-    const privacyRes = analyzePrivacyText(SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText, 'demo');
   const handleSaveCurrentReport = () => {
     appendReportToHistory(
       claimResult,
@@ -484,13 +482,10 @@ export default function App() {
               />
             )}
 
-            {activeSection === 'methodology' && (
-              <MethodologyView />
-            )}
+            {activeSection === 'methodology' && <MethodologyView />}
           </div>
         </main>
       </div>
     </div>
   );
-} 
 }
