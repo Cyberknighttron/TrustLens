@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -7,11 +7,6 @@ import {
   GitBranch,
   Info,
   RefreshCw,
-  Shield,
-  MinusCircle,
-  PlusCircle,
-  Zap,
-  Eye,
 } from 'lucide-react';
 import {
   ClaimAnalysisResult,
@@ -22,7 +17,6 @@ import {
   WhatIfScenarioOutcome,
 } from '../types/trustlens';
 import { ReversibilityIndicator, SensitivityIndicator, UncertaintyTag } from './UncertaintyTag';
-import { MitigationAction, calculatePrivacyExposureScore, getAvailableMitigations, getRiskVectorDefinitions, PrivacyExposureScore, applyMitigation, removeMitigation, getReversibilityLevel } from '../engine/privacySimulator';
 
 interface WhatIfViewProps {
   selectedCategories: DataCategoryId[];
@@ -60,9 +54,6 @@ export function WhatIfView({
   onGoToReport,
 }: WhatIfViewProps) {
   const [activeOption, setActiveOption] = useState<WhatIfOptionId | 'all'>('submit');
-  const [showCounterfactual, setShowCounterfactual] = useState(false);
-  const [appliedMitigations, setAppliedMitigations] = useState<MitigationAction[]>([]);
-  const [exposureScore, setExposureScore] = useState<PrivacyExposureScore | null>(null);
 
   const detectedFromPrivacy = privacyResult?.detectedCategories.map((c) => c.categoryId) ?? [];
   const isSyncedWithPrivacy =
@@ -72,28 +63,6 @@ export function WhatIfView({
 
   const visibleOutcomes =
     activeOption === 'all' ? outcomes : outcomes.filter((o) => o.optionId === activeOption);
-
-  const initialExposureScore = useMemo(() => {
-    return calculatePrivacyExposureScore(selectedCategories, []);
-  }, [selectedCategories]);
-
-  const currentExposureScore = exposureScore || initialExposureScore;
-  const availableMitigations = getAvailableMitigations().filter(m =>
-    m.reducesVectors.some(v => currentExposureScore.vectorScores[v] > 0) &&
-    !appliedMitigations.includes(m.id)
-  );
-
-  const toggleMitigation = (mitigationId: MitigationAction) => {
-    setAppliedMitigations(prev => {
-      const newMitigations = prev.includes(mitigationId)
-        ? prev.filter(m => m !== mitigationId)
-        : [...prev, mitigationId];
-      setExposureScore(calculatePrivacyExposureScore(selectedCategories, newMitigations));
-      return newMitigations;
-    });
-  };
-
-  const reversibilityLevel = getReversibilityLevel(selectedCategories, hasDeletionDisclosed, appliedMitigations);
 
   return (
     <div className="space-y-6">
@@ -183,161 +152,23 @@ export function WhatIfView({
             })}
           </div>
 
-           <div className="pt-2 flex flex-wrap items-center justify-between gap-4">
-             <label className="inline-flex items-center gap-2.5 cursor-pointer select-none text-xs text-slate-300">
-               <input
-                 type="checkbox"
-                 checked={hasDeletionDisclosed}
-                 onChange={(e) => onToggleDeletionDisclosed(e.target.checked)}
-                 className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-blue-600 focus:ring-blue-500"
-               />
-               <span>
-                 Assume a deletion / consent-withdrawal process is disclosed in the privacy notice
-               </span>
-             </label>
-           </div>
-         </div>
+          <div className="pt-2 flex flex-wrap items-center justify-between gap-4">
+            <label className="inline-flex items-center gap-2.5 cursor-pointer select-none text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={hasDeletionDisclosed}
+                onChange={(e) => onToggleDeletionDisclosed(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-blue-600 focus:ring-blue-500"
+              />
+              <span>
+                Assume a deletion / consent-withdrawal process is disclosed in the privacy notice
+              </span>
+            </label>
+          </div>
+        </div>
+      </section>
 
-         {/* Counterfactual Simulation Engine */}
-         <div className="pt-4 border-t border-slate-800/80">
-           <button
-             type="button"
-             onClick={() => setShowCounterfactual(!showCounterfactual)}
-             className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap"
-           >
-             <Zap className="h-3.5 w-3.5" />
-             <span>{showCounterfactual ? 'Hide' : 'Show'} Counterfactual Simulation Engine</span>
-             <Eye className={`h-3.5 w-3.5 ${showCounterfactual ? 'rotate-180' : ''}`} />
-           </button>
-
-           {showCounterfactual && (
-             <div className="mt-4 space-y-4">
-               <div className="rounded-lg border border-blue-500/25 bg-blue-500/5 px-4 py-3 text-xs leading-relaxed text-slate-300 flex items-start gap-2.5">
-                 <Info className="h-4 w-4 text-blue-400 shrink-0 mt-0.5" />
-                 <span>
-                   <strong className="text-blue-200">Interactive What-If Engine:</strong> Toggle mitigations below to instantly
-                   recalculate your Privacy Exposure Score. Each mitigation reduces specific risk vectors
-                   (e.g., using a masked ID reduces biometric correlation and identity theft risk).
-                   No additional API calls — all calculations run client-side.
-                 </span>
-               </div>
-
-               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                 <div className="md:col-span-2 space-y-3">
-                   <h4 className="font-semibold text-slate-100">Available Mitigations</h4>
-                   <div className="flex flex-wrap gap-2">
-                     {availableMitigations.map(mitigation => (
-                       <button
-                         key={mitigation.id}
-                         type="button"
-                         onClick={() => toggleMitigation(mitigation.id)}
-                         className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap"
-                         style={{
-                           borderColor: appliedMitigations.includes(mitigation.id) ? '#8b5cf6' : '#334155',
-                           backgroundColor: appliedMitigations.includes(mitigation.id) ? 'rgba(139, 92, 246, 0.2)' : '#0b1120',
-                           color: appliedMitigations.includes(mitigation.id) ? '#f3f4f6' : '#94a3b8',
-                         }}
-                       >
-                         {appliedMitigations.includes(mitigation.id) ? (
-                           <MinusCircle className="h-3 w-3" />
-                         ) : (
-                           <PlusCircle className="h-3 w-3" />
-                         )}
-                         <span>{mitigation.label}</span>
-                         <span className="font-mono text-[10px] opacity-75">-{Math.round(mitigation.reductionFactor * 100)}%</span>
-                       </button>
-                     ))}
-                   </div>
-                 </div>
-
-                 <div className="space-y-3">
-                   <h4 className="font-semibold text-slate-100">Exposure Score</h4>
-                   <div className="rounded-lg border border-slate-700/50 bg-slate-900/50 p-4 space-y-3">
-                     <div className="text-center">
-                       <p className="text-xs font-medium text-slate-400">Overall Score</p>
-                       <p className="mt-1 font-display text-3xl font-bold text-slate-100 tabular-nums">
-                         {currentExposureScore.overallScore.toFixed(1)}
-                       </p>
-                       <p className="text-xs text-slate-400">/ {currentExposureScore.maxPossibleScore}</p>
-                     </div>
-                     <div className="rounded-lg border border-slate-700/50 p-2">
-                       <SensitivityIndicator level={currentExposureScore.riskLevel as SensitivityLevel} />
-                     </div>
-                     <div className="rounded-lg border border-slate-700/50 p-2">
-                       <ReversibilityIndicator level={reversibilityLevel} />
-                     </div>
-                     <div className="grid grid-cols-2 gap-2 text-xs">
-                       <div className="text-center p-2 bg-slate-800/50 rounded">
-                         <p className="text-slate-400">Risk Vectors</p>
-                         <p className="font-mono text-slate-200">{Object.keys(currentExposureScore.vectorScores).filter(v => currentExposureScore.vectorScores[v as keyof typeof currentExposureScore.vectorScores] > 0).length}</p>
-                       </div>
-                       <div className="text-center p-2 bg-slate-800/50 rounded">
-                         <p className="text-slate-400">Applied</p>
-                         <p className="font-mono text-slate-200">{appliedMitigations.length}</p>
-                       </div>
-                     </div>
-                   </div>
-                 </div>
-               </div>
-
-               <div className="border-t border-slate-800/50 pt-4">
-                 <h4 className="font-semibold text-slate-100 mb-3">Risk Vector Breakdown</h4>
-                 <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-                   {getRiskVectorDefinitions().map(vector => {
-                     const score = currentExposureScore.vectorScores[vector.id];
-                     if (score === 0) return null;
-                     const mitigated = appliedMitigations.some(m =>
-                       getAvailableMitigations().find(def => def.id === m)?.reducesVectors.includes(vector.id)
-                     );
-                     return (
-                       <div
-                         key={vector.id}
-                         className={`p-3 rounded-lg border text-center ${
-                           mitigated ? 'border-green-500/30 bg-green-500/10' : 'border-slate-700/50 bg-slate-800/50'
-                         }`}
-                       >
-                         <p className="text-xs text-slate-400 truncate">{vector.label}</p>
-                         <p className="mt-1 font-display text-xl font-bold text-slate-100 tabular-nums">
-                           {score.toFixed(1)}
-                         </p>
-                         <p className="text-[10px] text-slate-500">/ {vector.baseSeverity}</p>
-                         {mitigated && <span className="inline-block mt-1 text-[10px] text-green-400">Mitigated</span>}
-                       </div>
-                     );
-                   })}
-                 </div>
-               </div>
-
-               <div className="border-t border-slate-800/50 pt-4">
-                 <h4 className="font-semibold text-slate-100 mb-3">Applied Mitigations</h4>
-                 {appliedMitigations.length === 0 ? (
-                   <p className="text-slate-500 text-sm">No mitigations applied yet. Click a mitigation above to apply it.</p>
-                 ) : (
-                   <div className="flex flex-wrap gap-2">
-                     {appliedMitigations.map(id => {
-                       const mitigation = getAvailableMitigations().find(m => m.id === id);
-                       return mitigation ? (
-                         <button
-                           key={id}
-                           type="button"
-                           onClick={() => toggleMitigation(id)}
-                           className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/60 bg-violet-500/20 px-3 py-1.5 text-xs font-medium text-violet-100 hover:bg-violet-500/30 transition-colors"
-                         >
-                           <Shield className="h-3 w-3" />
-                           <span>{mitigation.label}</span>
-                           <MinusCircle className="h-3 w-3" onClick={e => { e.stopPropagation(); toggleMitigation(id); }} />
-                         </button>
-                       ) : null;
-                     })}
-                   </div>
-                 )}
-               </div>
-             </div>
-           )}
-         </div>
-       </section>
-
-       {/* Scenario Selector Tabs */}
+      {/* Scenario Selector Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           role="tablist"

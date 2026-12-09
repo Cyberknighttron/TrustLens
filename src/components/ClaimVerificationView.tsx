@@ -9,11 +9,6 @@ import {
   Globe,
   RotateCcw,
   Search,
-  ChevronDown,
-  ChevronUp,
-  Zap,
-  Eye,
-  Code2,
 } from 'lucide-react';
 import { CLAIM_PRESETS } from '../data/sampleDataset';
 import {
@@ -22,9 +17,6 @@ import {
   EvidenceRelevance,
 } from '../types/trustlens';
 import { UncertaintyTag, VerdictIndicator } from './UncertaintyTag';
-import { ExecutionTraceDrawer } from './ExecutionTraceDrawer';
-import { ProvenanceGraph } from './ProvenanceGraph';
-import { ExecutionTrace, EvidenceProvenanceNode, SubclaimVerdict } from '../types/providers';
 
 interface ClaimVerificationViewProps {
   inputValue: string;
@@ -74,11 +66,6 @@ export function ClaimVerificationView({
   const [isLoading, setIsLoading] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [verificationMode, setVerificationMode] = useState<ClaimVerificationMode>('auto');
-  const [showTrace, setShowTrace] = useState(false);
-  const [showProvenance, setShowProvenance] = useState(false);
-  const [trace, setTrace] = useState<ExecutionTrace | null>(null);
-  const [provenanceNodes, setProvenanceNodes] = useState<EvidenceProvenanceNode[]>([]);
-  const [subclaimVerdicts, setSubclaimVerdicts] = useState<SubclaimVerdict[]>([]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -333,7 +320,7 @@ export function ClaimVerificationView({
               </h2>
             </div>
 
-             <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               {result.provenance === 'demo' && (
                 <span className="tl-badge tl-badge-inferred font-medium">
                   {result.sourceMode === 'Demo Fallback Dataset'
@@ -344,27 +331,6 @@ export function ClaimVerificationView({
               <VerdictIndicator verdict={result.verdict} prefix="Claim Verdict" />
               <UncertaintyTag label={result.evidenceMatchStatus} prefix="Evidence Match" />
             </div>
-
-            {result.sourceMode === 'Live Evidence Retrieval' && (
-              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/50">
-                <button
-                  type="button"
-                  onClick={() => setShowTrace(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition-colors whitespace-nowrap"
-                >
-                  <Zap className="h-3.5 w-3.5" />
-                  <span>Execution Trace</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowProvenance(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/60 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white transition-colors whitespace-nowrap"
-                >
-                  <Code2 className="h-3.5 w-3.5" />
-                  <span>Provenance Graph</span>
-                </button>
-              </div>
-            )}
           </div>
 
           <div className="space-y-3">
@@ -565,42 +531,28 @@ export function ClaimVerificationView({
             )}
           </div>
 
-           {/* Workflow Continuation Actions */}
-           <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-800 pt-4">
-             <button
-               type="button"
-               onClick={onGoToReport}
-               className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/70 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap"
-             >
-               <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-               <span>View in Unified Report</span>
-             </button>
-             <button
-               type="button"
-               onClick={onGoToPrivacy}
-               className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-500 transition-colors whitespace-nowrap"
-             >
-               <span>Continue to Privacy Assessment</span>
-               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-             </button>
-           </div>
-         </section>
-       )}
-
-        {showProvenance && provenanceNodes.length > 0 && result && (
-          <ProvenanceGraph
-            nodes={provenanceNodes}
-            subclaimVerdicts={subclaimVerdicts}
-            claimInput={result.input}
-          />
-        )}
-
-       <ExecutionTraceDrawer
-         trace={trace}
-         isOpen={showTrace}
-         onClose={() => setShowTrace(false)}
-       />
-     </div>
-   );
- }
+          {/* Workflow Continuation Actions */}
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-800 pt-4">
+            <button
+              type="button"
+              onClick={onGoToReport}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/70 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap"
+            >
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>View in Unified Report</span>
+            </button>
+            <button
+              type="button"
+              onClick={onGoToPrivacy}
+              className="inline-flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white hover:bg-violet-500 transition-colors whitespace-nowrap"
+            >
+              <span>Continue to Privacy Assessment</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
 

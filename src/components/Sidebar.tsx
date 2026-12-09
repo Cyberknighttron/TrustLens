@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import {
   BookOpen,
   FileCheck2,
@@ -8,8 +7,6 @@ import {
   ShieldCheck,
   Shield,
   X,
-  Sun,
-  Moon,
 } from 'lucide-react';
 
 export type NavSection =
@@ -50,23 +47,6 @@ export function Sidebar({
   hasClaimResult,
   hasPrivacyResult,
 }: SidebarProps) {
-  const [isLight, setIsLight] = useState(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('trustlens-theme') === 'light';
-    }
-    return false;
-  });
-
-  useEffect(() => {
-    if (isLight) {
-      document.documentElement.classList.add('light');
-      localStorage.setItem('trustlens-theme', 'light');
-    } else {
-      document.documentElement.classList.remove('light');
-      localStorage.setItem('trustlens-theme', 'dark');
-    }
-  }, [isLight]);
-
   const navContent = (
     <div className="flex h-full flex-col justify-between bg-[#0F172A] border-r border-slate-800/90 px-4 py-5">
       <div>
@@ -79,24 +59,14 @@ export function Sidebar({
               TrustLens
             </span>
           </div>
-          <div className="flex items-center gap-1.5 lg:hidden">
-            <button
-              type="button"
-              onClick={() => setIsLight(!isLight)}
-              aria-label={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
-              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 transition-colors"
-            >
-              {isLight ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
-            </button>
-            <button
-              type="button"
-              onClick={onCloseMobile}
-              aria-label="Close navigation menu"
-              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 transition-colors"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+            className="lg:hidden rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 transition-colors"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
 
         <nav aria-label="Primary Navigation" className="mt-5 space-y-1">
@@ -142,29 +112,6 @@ export function Sidebar({
         <p className="text-xs leading-relaxed text-slate-400">
           Rule-based evaluation runs strictly in your browser. No external APIs or personal data storage.
         </p>
-        <div className="pt-3 border-t border-slate-800/50">
-          <button
-            type="button"
-            onClick={() => setIsLight(!isLight)}
-            aria-label={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
-            className="w-full flex items-center justify-center gap-2 rounded-lg border border-slate-700/50 bg-slate-800/50 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:border-blue-500/30 hover:text-slate-100 transition-colors"
-          >
-            {isLight ? (
-              <>
-                <Moon className="h-4 w-4" />
-                <span>Dark Mode</span>
-              </>
-            ) : (
-              <>
-                <Sun className="h-4 w-4" />
-                <span>Light Mode</span>
-              </>
-            )}
-          </button>
-          <p className="text-[10px] text-center text-slate-500">
-            Light mode for reports & demos
-          </p>
-        </div>
       </div>
     </div>
   );
