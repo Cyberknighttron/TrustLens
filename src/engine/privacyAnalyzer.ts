@@ -370,7 +370,7 @@ function detectRetentionRisks(text: string): string[] {
 
 export function analyzePrivacyText(
   rawText: string,
-  provenance: DataProvenance = 'real_user'
+  provenance: Exclude<DataProvenance, 'demo'> = 'real_user'
 ): PrivacyAnalysisResult {
   const trimmed = rawText.trim();
   const lower = trimmed.toLowerCase();

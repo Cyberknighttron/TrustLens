@@ -4,7 +4,6 @@ import {
   FileCheck2,
   FileText,
   GitBranch,
-  Play,
   Search,
   ShieldCheck,
 } from 'lucide-react';
@@ -19,32 +18,32 @@ import { SensitivityIndicator, VerdictIndicator } from './UncertaintyTag';
 
 interface DashboardViewProps {
   history: AnalysisHistoryRecord[];
+  metricHistory: AnalysisHistoryRecord[];
   activeClaim: ClaimAnalysisResult | null;
   activePrivacy: PrivacyAnalysisResult | null;
   activeWhatIf: WhatIfScenarioOutcome[];
   onNavigate: (section: NavSection) => void;
-  onRunScholarshipDemo: () => void;
   onOpenReportFromHistory: (record: AnalysisHistoryRecord) => void;
 }
 
 export function DashboardView({
   history,
+  metricHistory,
   activeClaim,
   activePrivacy,
   activeWhatIf,
   onNavigate,
-  onRunScholarshipDemo,
   onOpenReportFromHistory,
 }: DashboardViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [verdictFilter, setVerdictFilter] = useState<'ALL' | 'Supported' | 'Disputed' | 'Inconclusive'>('ALL');
 
-  const totalAnalyses = history.length;
-  const totalPrivacyRisksDetected = history.reduce((acc, item) => acc + item.detectedCategoryCount, 0);
-  const inconclusiveClaimsCount = history.filter((item) => item.claimVerdict === 'Inconclusive').length;
+  const totalAnalyses = metricHistory.length;
+  const totalPrivacyRisksDetected = metricHistory.reduce((acc, item) => acc + item.detectedCategoryCount, 0);
+  const inconclusiveClaimsCount = metricHistory.filter((item) => item.claimVerdict === 'Inconclusive').length;
 
   // Compute uncertainty counts across active or latest report
-  const referenceReport = history[0]?.report;
+  const referenceReport = metricHistory[0]?.report;
   const confirmedCount = referenceReport?.confirmedFindings.length ?? 0;
   const inferredCount = referenceReport?.inferredFindings.length ?? 0;
   const unknownCount = referenceReport?.unknownFindings.length ?? 0;
@@ -61,7 +60,7 @@ export function DashboardView({
 
   return (
     <div className="space-y-8">
-      {/* Overview & Sample Demo Banner */}
+      {/* Workspace Overview */}
       <section className="rounded-xl border border-slate-800 bg-[#111A2E] p-6">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl space-y-2">
@@ -74,21 +73,13 @@ export function DashboardView({
               Evaluate claims, inspect personal data exposure, and simulate disclosure outcomes
             </h1>
             <p className="text-sm leading-relaxed text-slate-300">
-              TrustLens combines sample-evidence claim matching, transparent personal-data detection, and
+              TrustLens combines public evidence retrieval, transparent personal-data detection, and
               What-If scenario simulation—explicitly separating Confirmed facts, Inferred conclusions, and
               Unknown practices.
             </p>
           </div>
 
           <div className="flex flex-col sm:flex-row lg:flex-col gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={onRunScholarshipDemo}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-            >
-              <Play className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Explore Scholarship Demo</span>
-            </button>
             <button
               type="button"
               onClick={() => onNavigate('report')}
@@ -124,7 +115,7 @@ export function DashboardView({
           <p className="mt-2 font-mono text-3xl font-semibold text-amber-300 tabular-nums">
             {inconclusiveClaimsCount}
           </p>
-          <p className="mt-1 text-xs text-slate-400">Unmatched against sample evidence</p>
+          <p className="mt-1 text-xs text-slate-400">Claims without sufficient evidence</p>
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-[#111A2E] p-5">
@@ -183,8 +174,7 @@ export function DashboardView({
               </div>
             ) : (
               <p className="mt-3 text-xs leading-relaxed text-slate-400">
-                No active claim evaluated in the current session. Test a statement or URL against our
-                clearly labeled sample evidence dataset.
+                No active claim evaluated in the current session. Search public sources for a statement or URL.
               </p>
             )}
           </div>
@@ -342,7 +332,7 @@ export function DashboardView({
             <p className="mt-1 text-xs text-slate-400">
               {history.length > 0
                 ? 'No reports match the current search or verdict filter.'
-                : 'Run a Claim Verification or Privacy Assessment, or load the Fictional Scholarship Demo.'}
+                : 'Run a Claim Verification or Privacy Assessment to create a report.'}
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
               {history.length > 0 && (searchQuery !== '' || verdictFilter !== 'ALL') && (
@@ -357,14 +347,6 @@ export function DashboardView({
                   <span>Reset Filters</span>
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onRunScholarshipDemo}
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-500 transition-colors"
-              >
-                <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Run Scholarship Demo</span>
-              </button>
             </div>
           </div>
         ) : (
@@ -381,9 +363,9 @@ export function DashboardView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 text-sm">
-                {filteredHistory.map((record) => (
+                {filteredHistory.map((record, index) => (
                   <tr
-                    key={record.id}
+                    key={`${record.id}-${index}`}
                     className="hover:bg-slate-800/35 transition-colors"
                   >
                     <td className="py-3.5 px-6">

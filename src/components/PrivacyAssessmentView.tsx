@@ -7,7 +7,6 @@ import {
   RotateCcw,
   ShieldCheck,
 } from 'lucide-react';
-import { PRIVACY_FORM_PRESETS } from '../data/sampleDataset';
 import { DocumentTextInput } from './DocumentTextInput';
 import { PrivacyAnalysisResult } from '../types/trustlens';
 import { SensitivityIndicator, UncertaintyTag } from './UncertaintyTag';
@@ -59,16 +58,6 @@ export function PrivacyAssessmentView({
     setIsLoading(false);
   };
 
-  const handlePreset = async (text: string) => {
-    setValidationError(null);
-    onChangeInput(text);
-    setIsLoading(true);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    await onAnalyzePrivacy(text);
-    setIsModified(false);
-    setIsLoading(false);
-  };
-
   return (
     <div className="space-y-6">
       {/* Input Card */}
@@ -95,26 +84,6 @@ export function PrivacyAssessmentView({
 
         <div className="mt-5">
           <DocumentTextInput purpose="privacy" onExtractedText={onChangeInput} />
-        </div>
-
-        {/* Presets */}
-        <div className="mt-5">
-          <p className="text-xs font-medium text-slate-400 mb-2">
-            Load sample form or notice text (DEMO DATA):
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {PRIVACY_FORM_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                disabled={isLoading}
-                onClick={() => handlePreset(preset.text)}
-                className="inline-flex items-center rounded-lg border border-slate-700/90 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-violet-500/50 hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap"
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">

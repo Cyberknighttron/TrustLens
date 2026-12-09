@@ -1,3 +1,9 @@
+import type {
+  ExternalFactCheckRecord,
+  ProviderOutcome,
+  ProviderOutcomeStatus,
+} from './providers';
+
 export type UncertaintyLabel = 'CONFIRMED' | 'INFERRED' | 'UNKNOWN';
 
 export type ClaimVerdict = 'Supported' | 'Disputed' | 'Inconclusive';
@@ -11,8 +17,6 @@ export type EvidenceSourceMode =
   | 'Live Evidence Retrieval Unavailable'
   | 'Built-in Demo Dataset'
   | 'Demo Fallback Dataset';
-
-export type ClaimVerificationMode = 'auto' | 'demo_only';
 
 export type DataCategoryId =
   | 'name'
@@ -29,13 +33,6 @@ export type WhatIfOptionId = 'submit' | 'refuse' | 'revoke';
 
 export type ReversibilityLevel = 'High' | 'Moderate' | 'Low' | 'Very Low';
 
-export interface SampleEvidenceTopicRule {
-  topicId: string;
-  topicLabel: string;
-  stance: 'Supports' | 'Disputes';
-  phrases: string[];
-}
-
 export interface EvidenceRecord {
   id: string;
   title: string;
@@ -45,17 +42,6 @@ export interface EvidenceRecord {
   isDemoData: boolean;
   provenance: DataProvenance;
   url?: string;
-}
-
-export interface SampleEvidenceItem extends EvidenceRecord {
-  domainPattern: string;
-  entityKeywords: string[];
-  keywords: string[];
-  topicRules: SampleEvidenceTopicRule[];
-  stance: 'Supports' | 'Disputes';
-  explanation: string;
-  isDemoData: true;
-  provenance: 'demo';
 }
 
 export interface SubclaimEvidenceMatch {
@@ -73,6 +59,12 @@ export interface SubclaimEvaluation {
   evidenceMatches: SubclaimEvidenceMatch[];
 }
 
+export interface ClaimUnderstandingMetadata {
+  providerStatus: ProviderOutcomeStatus;
+  decompositionSource: 'gemini' | 'deterministic';
+  errorCode?: string;
+}
+
 export interface ClaimAnalysisResult {
   id: string;
   input: string;
@@ -83,6 +75,7 @@ export interface ClaimAnalysisResult {
   provenance: DataProvenance;
   sourceMode: EvidenceSourceMode;
   retrievalStatus: string;
+  factCheckOutcomes?: ProviderOutcome<ExternalFactCheckRecord>[];
   explanation: string;
   verificationBoundary: string;
   subclaims: SubclaimEvaluation[];
@@ -93,6 +86,7 @@ export interface ClaimAnalysisResult {
   }>;
   analyzedAt: string;
   isDemoMatch: boolean;
+  claimUnderstanding?: ClaimUnderstandingMetadata;
 }
 
 export interface DetectedCategoryItem {
@@ -181,8 +175,12 @@ export interface AnalysisHistoryRecord {
 export function inferLegacyProvenance(record: Partial<AnalysisHistoryRecord>): DataProvenance {
   if (record.provenance) return record.provenance;
   if (record.isDemo === true || record.report?.isDemoScenario) return 'demo';
+  if (record.report?.provenance === 'demo') return 'demo';
+  if (record.report?.provenance === 'benchmark') return 'benchmark';
   const claim = record.report?.claimAnalysis;
   if (claim?.provenance) return claim.provenance;
+  const privacy = record.report?.privacyAnalysis;
+  if (privacy?.provenance) return privacy.provenance;
   if (claim?.sourceMode === 'Built-in Demo Dataset' || claim?.sourceMode === 'Demo Fallback Dataset') return 'demo';
   const legacyText = `${record.title ?? ''} ${claim?.input ?? ''}`;
   if (legacyText.includes('DEMO DATA') || /demo-[a-z0-9-]+\.example/i.test(legacyText)) return 'demo';

@@ -36,7 +36,7 @@ const NAV_ITEMS: Array<{
   { id: 'privacy', label: 'Privacy Assessment', icon: ShieldCheck },
   { id: 'whatif', label: 'What-If Analysis', icon: GitBranch },
   { id: 'report', label: 'Unified Report', icon: FileText },
-  { id: 'methodology', label: 'Methodology & Demo', icon: BookOpen },
+  { id: 'methodology', label: 'Methodology', icon: BookOpen },
 ];
 
 export function Sidebar({
@@ -110,7 +110,7 @@ export function Sidebar({
       <div className="border-t border-slate-800/80 pt-4 px-2 space-y-2">
         <p className="text-xs font-medium text-slate-300">Data Handling</p>
         <p className="text-xs leading-relaxed text-slate-400">
-          Input buffers and extracted file text are held in app memory. Claim text and subclaims are sent to the backend when verification starts; derived search terms go to Wikipedia and DuckDuckGo. Privacy text and uploaded files are processed locally. Derived results and reports may be saved in unencrypted browser localStorage. New claim results and reports exclude original claim text by default; an individual report can explicitly opt in. Older reports may still contain it. Privacy analysis is not a legal compliance assessment.
+          Input buffers and extracted file text are held in app memory. Claim text and subclaims are sent to the backend when verification starts. Claim statements may be sent to Google Gemini for decomposition only; submitted URLs use deterministic decomposition. Derived search terms go to Wikipedia and DuckDuckGo. Gemini does not assess truth or generate evidence. Privacy text and uploaded files are processed locally. Derived results and reports may be saved in unencrypted browser localStorage. New claim results and reports exclude original claim text by default; an individual report can explicitly opt in. Older reports may still contain it. Privacy analysis is not a legal compliance assessment.
         </p>
       </div>
     </div>

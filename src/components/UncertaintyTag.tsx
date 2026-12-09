@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, HelpCircle, Info, ShieldAlert, XCircle } from 'lucide-react';
 import { ClaimVerdict, ReversibilityLevel, SensitivityLevel, UncertaintyLabel } from '../types/trustlens';
-import { UNCERTAINTY_DEFINITIONS } from '../data/sampleDataset';
+import { UNCERTAINTY_DEFINITIONS } from '../data/uncertaintyDefinitions';
 
 interface UncertaintyTagProps {
   label: UncertaintyLabel;

@@ -61,11 +61,12 @@ export function buildUnifiedReport(params: {
   if (claimAnalysis) {
     if (claimAnalysis.subclaims.length > 0) {
       for (const sc of claimAnalysis.subclaims) {
-        // Preserve the established source-label behaviour.
         const sourceTag =
           claimAnalysis.sourceMode === 'Live Evidence Retrieval'
             ? 'Live Evidence Retrieval'
-            : 'DEMO DATA';
+            : claimAnalysis.sourceMode === 'Live Evidence Retrieval Unavailable'
+              ? 'Retrieval Unavailable'
+              : 'DEMO DATA';
 
         const claimDescription = includeOriginalClaimText
           ? `("${sc.text}")`
@@ -193,7 +194,9 @@ export function buildUnifiedReport(params: {
       `Pause before trusting or submitting personal data: the analyzed claim conflicted with ${
         claimAnalysis.sourceMode === 'Live Evidence Retrieval'
           ? 'retrieved public evidence summaries'
-          : 'DEMO DATA sample evidence entries'
+          : claimAnalysis.sourceMode === 'Live Evidence Retrieval Unavailable'
+            ? 'unavailable evidence retrieval'
+            : 'historical DEMO DATA evidence entries'
       }.`
     );
   } else if (

@@ -10,8 +10,8 @@ describe('privacy category detection', () => {
     expect(result.provenance).toBe('real_user');
   });
 
-  it('retains explicit demo and benchmark provenance', () => {
-    expect(analyzePrivacyText('Demo form asks for email', 'demo').provenance).toBe('demo');
+  it('assigns real provenance by default and retains benchmark provenance', () => {
+    expect(analyzePrivacyText('A form asks for email').provenance).toBe('real_user');
     expect(analyzePrivacyText('Benchmark form asks for email', 'benchmark').provenance).toBe('benchmark');
   });
 

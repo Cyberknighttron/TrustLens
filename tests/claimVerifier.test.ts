@@ -1,9 +1,28 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  analyzeClaimAgainstDemoDataset,
-  analyzeClaimWithLiveFallback,
+  analyzeClaimWithEvidenceRetrieval,
   decomposeClaims,
 } from '../src/engine/claimVerifier';
+
+const validItem = {
+  id: 'live-1',
+  title: 'TLS encrypts web traffic',
+  url: 'https://example.org/tls',
+  summary: 'TLS encrypts web traffic with certificates.',
+  provider: 'Public source',
+  retrievedAt: new Date(0).toISOString(),
+};
+
+function mockResponse(
+  payload: unknown,
+  options: { ok?: boolean; status?: number } = {}
+) {
+  return {
+    ok: options.ok ?? true,
+    status: options.status ?? 200,
+    json: vi.fn().mockResolvedValue(payload),
+  };
+}
 
 describe('decomposeClaims', () => {
   it('returns empty array for empty input', () => {
@@ -16,237 +35,378 @@ describe('decomposeClaims', () => {
   });
 
   it('splits sentences on periods without trailing content', () => {
-    const result = decomposeClaims('The sky is blue. Grass is green.');
-    expect(result).toEqual(['The sky is blue', 'Grass is green']);
+    expect(decomposeClaims('The sky is blue. Grass is green.')).toEqual([
+      'The sky is blue',
+      'Grass is green',
+    ]);
   });
 
   it('does not split URLs on dots', () => {
     const result = decomposeClaims(
       'See https://example.org/policy.html for details. Then decide.'
     );
-    expect(result.some((c) => c.includes('https://example.org/policy.html'))).toBe(true);
+    expect(result.some((claim) => claim.includes('https://example.org/policy.html'))).toBe(true);
     expect(result).toHaveLength(2);
   });
 
   it('does not split bare domains on dots', () => {
-    const result = decomposeClaims('Visit demo-brightfuture.example today');
+    const result = decomposeClaims('Visit example.org today');
     expect(result).toHaveLength(1);
-    expect(result[0]).toContain('demo-brightfuture.example');
+    expect(result[0]).toContain('example.org');
   });
 
   it('normalizes bullet lists into separate claims', () => {
-    const result = decomposeClaims('Requirements:\n- Full name required\n- Email needed');
+    const result = decomposeClaims(
+      'Requirements:\n- Full name required\n- Email needed'
+    );
     expect(result.length).toBeGreaterThanOrEqual(2);
-    expect(result.some((c) => c.toLowerCase().includes('full name required'))).toBe(true);
+    expect(result.some((claim) => claim.includes('Full name required'))).toBe(true);
+    expect(result.some((claim) => claim.includes('Email needed'))).toBe(true);
   });
 
   it('preserves compound sentences joined by and instead of splitting their meaning', () => {
     const input = 'The service is free and the data is shared widely';
-    const result = decomposeClaims(input);
-
-    expect(result).toEqual([input]);
+    expect(decomposeClaims(input)).toEqual([input]);
   });
 
-  it('preserves "between X and Y" pairs', () => {
-    const result = decomposeClaims('Data flows between the server and the browser');
-    expect(result).toHaveLength(1);
+  it('preserves meaningful between X and Y phrases inside a sentence', () => {
+    const result = decomposeClaims(
+      'The service operates between 9 AM and 5 PM. Data is encrypted.'
+    );
+    expect(result).toHaveLength(2);
+    expect(result[0]).toContain('between 9 AM and 5 PM');
   });
 
   it('deduplicates case-insensitively', () => {
-    const result = decomposeClaims('HTTPS is secure. https is secure.');
-    expect(result).toHaveLength(1);
+    expect(decomposeClaims('HTTPS is secure. https is secure.')).toHaveLength(1);
   });
 
-  it('returns the original trimmed input when splitting yields nothing usable', () => {
+  it('returns the original trimmed input when splitting yields no usable claims', () => {
     expect(decomposeClaims('...')).toEqual(['...']);
   });
 });
 
-describe('analyzeClaimAgainstDemoDataset', () => {
-  it('returns Supported with INFERRED evidence match for a matching demo entity (never CONFIRMED)', () => {
-    const result = analyzeClaimAgainstDemoDataset(
-      'BrightFuture Community Grant (demo-brightfuture.example) is a fee-free program for enrolled first-year engineering students.'
-    );
-    expect(result.verdict).toBe('Supported');
-    expect(result.evidenceMatchStatus).toBe('INFERRED');
-    expect(result.uncertainty).toBe('INFERRED');
-    expect(result.isDemoMatch).toBe(true);
-    expect(result.sourceMode).toBe('Built-in Demo Dataset');
-  });
+describe('live claim evidence retrieval', () => {
+  it('uses valid Gemini decomposition before the existing evidence pipeline', async () => {
+    const originalClaim =
+      'The policy retains data for 30 days. Partners may share those records.';
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        mockResponse({
+          providerId: 'gemini',
+          status: 'success',
+          completedAt: new Date(0).toISOString(),
+          items: [{
+            subclaims: [
+              'The policy retains data for 30 days.',
+              'Partners may share those records.',
+            ],
+            language: 'en',
+          }],
+        })
+      )
+      .mockResolvedValueOnce(
+        mockResponse({
+          status: 'ok',
+          message: 'Retrieved one public source.',
+          items: [validItem],
+        })
+      );
+    vi.stubGlobal('fetch', fetchMock);
 
-  it('returns Disputed with INFERRED evidence match when demo records conflict', () => {
-    const result = analyzeClaimAgainstDemoDataset(
-      'MeritBridge STEM Scholarship Portal (demo-meritbridge-scholarship.example): All applicants receive guaranteed grant disbursement.'
-    );
-    expect(result.verdict).toBe('Disputed');
-    expect(result.evidenceMatchStatus).toBe('INFERRED');
-    expect(result.isDemoMatch).toBe(true);
-  });
+    const result = await analyzeClaimWithEvidenceRetrieval(originalClaim);
+    const retrievalBody = JSON.parse(fetchMock.mock.calls[1][1].body);
 
-  it('never assigns CONFIRMED to any demo-dataset result', () => {
-    const inputs = [
-      'MeritBridge (demo-meritbridge-scholarship.example) has no fee and is fee-free for stem undergraduate enrollment.',
-      'QuickLoan (demo-quickloan-relief.example) requires a processing deposit via wire transfer.',
-      'MeritBridge portal promises data is never shared with third parties and deleted immediately.',
-    ];
-
-    for (const input of inputs) {
-      const result = analyzeClaimAgainstDemoDataset(input);
-      expect(result.evidenceMatchStatus).not.toBe('CONFIRMED');
-      expect(['INFERRED', 'UNKNOWN']).toContain(result.evidenceMatchStatus);
-    }
-  });
-
-  it('explains that demo matches are not real-world fact verification', () => {
-    const result = analyzeClaimAgainstDemoDataset(
-      'BrightFuture (demo-brightfuture.example) is fee-free and a community grant for first-year engineering.'
-    );
-    expect(result.explanation.toLowerCase()).toContain('demo data');
-    expect(result.explanation).toContain('not');
-    expect(result.verificationBoundary).toMatch(/never confirm/i);
-  });
-
-  it('returns Inconclusive with UNKNOWN for unknown entities', () => {
-    const result = analyzeClaimAgainstDemoDataset(
-      'NovaTech Global Fellowship 2027 covers 100% of overseas housing.'
-    );
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/claim/understand');
+    expect(fetchMock.mock.calls[0][1].body).toContain(originalClaim);
+    expect(retrievalBody.query).toBe(originalClaim);
+    expect(retrievalBody.subclaims).toEqual([
+      originalClaim,
+      'The policy retains data for 30 days.',
+      'Partners may share those records.',
+    ]);
+    expect(result.input).toBe(originalClaim);
+    expect(result.claimUnderstanding).toEqual({
+      providerStatus: 'success',
+      decompositionSource: 'gemini',
+    });
     expect(result.verdict).toBe('Inconclusive');
-    expect(result.evidenceMatchStatus).toBe('UNKNOWN');
-    expect(result.isDemoMatch).toBe(false);
+    expect(JSON.stringify(result)).not.toContain('server-only-test-key');
   });
 
-  it('treats matching demo domains as URL input without a verifiable statement', () => {
-    const result = analyzeClaimAgainstDemoDataset('https://demo-meritbridge-scholarship.example/apply');
-    expect(result.inputType).toBe('url');
+  it('preserves Gemini failure status while falling back to deterministic decomposition', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        mockResponse({
+          providerId: 'gemini',
+          status: 'unavailable',
+          completedAt: new Date(0).toISOString(),
+          errorCode: 'GEMINI_MISSING_API_KEY',
+          items: [],
+        })
+      )
+      .mockResolvedValueOnce(
+        mockResponse({
+          status: 'ok',
+          message: 'Retrieved one public source.',
+          items: [validItem],
+        })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await analyzeClaimWithEvidenceRetrieval(
+      'The policy stores records for 30 days. Partners can share the records.'
+    );
+    const retrievalBody = JSON.parse(fetchMock.mock.calls[1][1].body);
+
+    expect(retrievalBody.subclaims).toEqual([
+      'The policy stores records for 30 days. Partners can share the records.',
+      'The policy stores records for 30 days',
+      'Partners can share the records',
+    ]);
+    expect(result.claimUnderstanding).toEqual({
+      providerStatus: 'unavailable',
+      decompositionSource: 'deterministic',
+      errorCode: 'GEMINI_MISSING_API_KEY',
+    });
     expect(result.verdict).toBe('Inconclusive');
-    expect(['INFERRED', 'UNKNOWN']).toContain(result.evidenceMatchStatus);
   });
 
-  it('propagates a custom retrieval status override', () => {
-    const result = analyzeClaimAgainstDemoDataset(
-      'BrightFuture (demo-brightfuture.example) is fee-free.',
-      'Custom fallback status'
+  it('falls back to deterministic decomposition when Gemini changes a number', async () => {
+    const originalClaim = 'The policy retains data for 30 days.';
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        mockResponse({
+          providerId: 'gemini',
+          status: 'success',
+          completedAt: new Date(0).toISOString(),
+          items: [{
+            subclaims: ['The policy retains data for 90 days.'],
+            language: 'en',
+          }],
+        })
+      )
+      .mockResolvedValueOnce(
+        mockResponse({
+          status: 'ok',
+          message: 'Retrieved one public source.',
+          items: [validItem],
+        })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await analyzeClaimWithEvidenceRetrieval(originalClaim);
+    const retrievalBody = JSON.parse(fetchMock.mock.calls[1][1].body);
+
+    expect(retrievalBody.query).toBe(originalClaim);
+    expect(retrievalBody.subclaims).toEqual([originalClaim]);
+    expect(result.claimUnderstanding).toEqual({
+      providerStatus: 'error',
+      decompositionSource: 'deterministic',
+      errorCode: 'GEMINI_SUSPICIOUS_DECOMPOSITION',
+    });
+  });
+
+  it('falls back when Gemini adds a short unsupported assertion', async () => {
+    const originalClaim = 'The product is free.';
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        mockResponse({
+          providerId: 'gemini',
+          status: 'success',
+          completedAt: new Date(0).toISOString(),
+          items: [{
+            subclaims: ['The product is free and tracks users.'],
+            language: 'en',
+          }],
+        })
+      )
+      .mockResolvedValueOnce(
+        mockResponse({
+          status: 'ok',
+          message: 'Retrieved one public source.',
+          items: [validItem],
+        })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await analyzeClaimWithEvidenceRetrieval(originalClaim);
+    const retrievalBody = JSON.parse(fetchMock.mock.calls[1][1].body);
+
+    expect(retrievalBody.query).toBe(originalClaim);
+    expect(retrievalBody.subclaims).toEqual([originalClaim]);
+    expect(result.claimUnderstanding).toEqual({
+      providerStatus: 'error',
+      decompositionSource: 'deterministic',
+      errorCode: 'GEMINI_SUSPICIOUS_DECOMPOSITION',
+    });
+  });
+
+  it('returns real retrieved evidence but keeps verdicts inconclusive', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        mockResponse({
+          status: 'ok',
+          message: 'Retrieved one public source.',
+          items: [validItem],
+        })
+      )
     );
-    expect(result.retrievalStatus).toBe('Custom fallback status');
-  });
-});
 
-describe('analyzeClaimWithLiveFallback', () => {
-  it('routes fictional demo entities to the demo dataset without network calls', async () => {
-    const result = await analyzeClaimWithLiveFallback(
-      'BrightFuture (demo-brightfuture.example) is a fee-free community grant.'
-    );
-    expect(result.sourceMode).toBe('Built-in Demo Dataset');
-    expect(result.provenance).toBe('demo');
-    expect(result.matchedEvidence.every((item) => item.evidence.provenance === 'demo')).toBe(true);
-    expect(result.evidenceMatchStatus).not.toBe('CONFIRMED');
-  });
-
-  it('routes demo_only mode to the demo dataset regardless of content', async () => {
-    const result = await analyzeClaimWithLiveFallback('Anything at all', 'demo_only');
-    expect(result.sourceMode).toBe('Built-in Demo Dataset');
-    expect(result.provenance).toBe('demo');
-    expect(result.retrievalStatus).toMatch(/Demo Dataset Only/i);
-  });
-
-  it('marks an ordinary user claim as real_user when live retrieval succeeds without claiming semantic verification', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        status: 'ok',
-        message: 'retrieved',
-        items: [{
-          id: 'live-1',
-          title: 'TLS',
-          url: 'https://example.org',
-          summary: 'TLS encrypts web traffic with certificates',
-          provider: 'Public source',
-          retrievedAt: new Date(0).toISOString(),
-        }],
-      }),
-    }));
-
-    const result = await analyzeClaimWithLiveFallback(
+    const result = await analyzeClaimWithEvidenceRetrieval(
       'TLS encrypts web traffic with certificates'
     );
 
-    expect(result.provenance).toBe('real_user');
     expect(result.sourceMode).toBe('Live Evidence Retrieval');
-    expect(result.matchedEvidence[0].evidence.provenance).toBe('real_user');
-
-    // Keyword overlap is not sufficient to establish semantic support.
+    expect(result.provenance).toBe('real_user');
+    expect(result.matchedEvidence[0].evidence.id).toBe('live-1');
     expect(result.verdict).toBe('Inconclusive');
-    expect(result.evidenceMatchStatus).toBe('INFERRED');
     expect(result.matchedEvidence.some((match) => match.relevance === 'Supports')).toBe(false);
     expect(result.matchedEvidence.some((match) => match.relevance === 'Disputes')).toBe(false);
   });
 
-  it('decodes HTML entities in retrieved evidence before exposing excerpts', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        status: 'ok',
-        message: 'retrieved',
-        items: [{
-          id: 'earth-1',
-          title: 'Earth&#039;s orbit',
-          url: 'https://example.org/earth',
-          summary: 'Earth&#039;s orbit is elliptical.',
-          provider: 'Public source',
-          retrievedAt: new Date(0).toISOString(),
-        }],
-      }),
-    }));
+  it('decodes HTML entities in retrieved evidence', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        mockResponse({
+          status: 'ok',
+          message: 'retrieved',
+          items: [{
+            ...validItem,
+            title: 'Earth&#039;s orbit',
+            summary: 'Earth&#039;s orbit is elliptical.',
+          }],
+        })
+      )
+    );
 
-    const result = await analyzeClaimWithLiveFallback("Earth's orbit is elliptical.");
-
+    const result = await analyzeClaimWithEvidenceRetrieval("Earth's orbit is elliptical.");
     expect(result.matchedEvidence[0].evidence.title).toBe("Earth's orbit");
     expect(result.matchedEvidence[0].evidence.excerpt).toBe("Earth's orbit is elliptical.");
   });
 
   it('does not treat topical climate-change overlap as support for a specific causal claim', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        status: 'ok',
-        message: 'retrieved',
-        items: [{
-          id: 'climate-1',
-          title: 'Climate change causes and effects',
-          url: 'https://example.org/climate',
-          summary: 'Climate change describes long-term shifts in temperatures. Causes include human activity and natural solar variation; effects include warming.',
-          provider: 'Public source',
-          retrievedAt: new Date(0).toISOString(),
-        }],
-      }),
-    }));
-
-    const claims = [
-      'Climate change is entirely caused by natural solar variations.',
-      'Solar variations alone cause climate change.',
-    ];
-
-    for (const claim of claims) {
-      const result = await analyzeClaimWithLiveFallback(claim);
-
-      expect(result.verdict).toBe('Inconclusive');
-      expect(result.evidenceMatchStatus).toBe('INFERRED');
-      expect(result.matchedEvidence.some((match) => match.relevance === 'Supports')).toBe(false);
-      expect(result.matchedEvidence.some((match) => match.relevance === 'Disputes')).toBe(false);
-      expect(result.explanation).toMatch(/topical overlap|keyword matching/i);
-    }
-  });
-
-  it('marks a live retrieval failure fallback as demo-derived', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
-
-    const result = await analyzeClaimWithLiveFallback(
-      'Ordinary user-submitted statement for testing'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        mockResponse({
+          status: 'ok',
+          message: 'retrieved',
+          items: [{
+            ...validItem,
+            title: 'Climate change causes and effects',
+            summary: 'Climate change describes long-term shifts in temperatures. Causes include human activity and natural solar variation; effects include warming.',
+          }],
+        })
+      )
     );
 
-    expect(result.provenance).toBe('demo');
-    expect(result.sourceMode).toBe('Demo Fallback Dataset');
-    expect(result.verificationBoundary).toMatch(/fictional DEMO DATA/i);
+    const result = await analyzeClaimWithEvidenceRetrieval(
+      'Climate change is entirely caused by natural solar variations.'
+    );
+    expect(result.verdict).toBe('Inconclusive');
+    expect(result.evidenceMatchStatus).toBe('INFERRED');
+    expect(result.matchedEvidence.some((match) => match.relevance === 'Supports')).toBe(false);
+    expect(result.matchedEvidence.some((match) => match.relevance === 'Disputes')).toBe(false);
+    expect(result.explanation).toMatch(/keyword matching/i);
+  });
+
+  it.each([
+    ['explicit no_results', { status: 'no_results', message: 'No matches.', items: [] }],
+    ['successful empty search', { status: 'ok', message: 'Search completed.', items: [] }],
+  ])('returns inconclusive no-results state for %s', async (_label, payload) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockResponse(payload)));
+
+    const result = await analyzeClaimWithEvidenceRetrieval('A meaningful claim statement');
+    expect(result.sourceMode).toBe('Live Evidence Retrieval');
+    expect(result.retrievalStatus).toMatch(/No matches|Search completed/);
+    expect(result.verdict).toBe('Inconclusive');
+    expect(result.matchedEvidence).toEqual([]);
+    expect(result.explanation).toMatch(/no evidence/i);
+  });
+
+  it.each(['unavailable', 'error'] as const)(
+    'reports %s responses as unavailable without fabricated evidence',
+    async (status) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue(
+          mockResponse({
+            status,
+            message: 'Search provider unavailable.',
+            items: [],
+          })
+        )
+      );
+
+      const result = await analyzeClaimWithEvidenceRetrieval('A meaningful claim statement');
+      expect(result.sourceMode).toBe('Live Evidence Retrieval Unavailable');
+      expect(result.verdict).toBe('Inconclusive');
+      expect(result.evidenceMatchStatus).toBe('UNKNOWN');
+      expect(result.matchedEvidence).toEqual([]);
+      expect(result.retrievalStatus).toContain('unavailable');
+      expect(JSON.stringify(result)).not.toMatch(/fictional|demo dataset/i);
+    }
+  );
+
+  it('reports HTTP failures as unavailable', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        mockResponse({}, { ok: false, status: 503 })
+      )
+    );
+
+    const result = await analyzeClaimWithEvidenceRetrieval('A meaningful claim statement');
+    expect(result.sourceMode).toBe('Live Evidence Retrieval Unavailable');
+    expect(result.retrievalStatus).toContain('HTTP 503');
+    expect(result.matchedEvidence).toEqual([]);
+  });
+
+  it.each([
+    ['unknown response status', { status: 'unexpected', message: 'bad', items: [] }],
+    ['missing result items', { status: 'ok', message: 'bad' }],
+    ['invalid evidence URL', {
+      status: 'ok',
+      message: 'bad',
+      items: [{ ...validItem, url: 'javascript:alert(1)' }],
+    }],
+  ])('reports %s as unavailable', async (_label, payload) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockResponse(payload)));
+
+    const result = await analyzeClaimWithEvidenceRetrieval('A meaningful claim statement');
+    expect(result.sourceMode).toBe('Live Evidence Retrieval Unavailable');
+    expect(result.verdict).toBe('Inconclusive');
+    expect(result.matchedEvidence).toEqual([]);
+    expect(result.retrievalStatus).toMatch(/malformed/i);
+  });
+
+  it('reports malformed JSON as unavailable', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: vi.fn().mockRejectedValue(new SyntaxError('invalid JSON')),
+      })
+    );
+
+    const result = await analyzeClaimWithEvidenceRetrieval('A meaningful claim statement');
+    expect(result.sourceMode).toBe('Live Evidence Retrieval Unavailable');
+    expect(result.retrievalStatus).toMatch(/malformed JSON/i);
+    expect(result.matchedEvidence).toEqual([]);
+  });
+
+  it('reports network failures as unavailable', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
+
+    const result = await analyzeClaimWithEvidenceRetrieval('A meaningful claim statement');
+    expect(result.sourceMode).toBe('Live Evidence Retrieval Unavailable');
+    expect(result.retrievalStatus).toMatch(/network request/i);
+    expect(result.verdict).toBe('Inconclusive');
+    expect(result.matchedEvidence).toEqual([]);
   });
 });
 

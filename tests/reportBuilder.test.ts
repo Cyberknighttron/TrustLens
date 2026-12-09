@@ -153,6 +153,28 @@ describe('unified report generation', () => {
     expect(report.inferredFindings[0].statement).toContain('DEMO DATA');
   });
 
+  it('labels failed retrieval as unavailable rather than demo evidence', () => {
+    const report = buildUnifiedReport({
+      ...baseParams,
+      claimAnalysis: makeClaim({
+        sourceMode: 'Live Evidence Retrieval Unavailable',
+        subclaims: [
+          {
+            id: 'SC-1',
+            text: 'claim',
+            verdict: 'Inconclusive',
+            evidenceMatch: 'UNKNOWN',
+            explanation: 'Retrieval unavailable.',
+            evidenceMatches: [],
+          },
+        ],
+      }),
+    });
+
+    expect(report.unknownFindings[0].statement).toContain('Retrieval Unavailable');
+    expect(report.unknownFindings[0].statement).not.toContain('DEMO DATA');
+  });
+
   it('falls back to the overall claim verdict when no subclaims exist', () => {
     const report = buildUnifiedReport({
       ...baseParams,

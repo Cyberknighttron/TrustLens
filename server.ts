@@ -3,84 +3,30 @@ import type { Request, Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
-
-interface RetrievedEvidenceItem {
-  id: string;
-  title: string;
-  url: string;
-  summary: string;
-  provider: string;
-  retrievedAt: string;
-}
+import {
+  InMemoryClaimRequestLimiter,
+  registerClaimUnderstandingRoute,
+} from './server/providers/claimUnderstandingRoute';
+import { loadServerProviderConfiguration } from './server/providers/config';
+import {
+  EvidenceRetrievalProviderError,
+  parseRetryAfterMs,
+  providerHttpError,
+  registerEvidenceRetrievalRoute,
+  withProviderTimeout,
+} from './server/providers/evidenceRetrieval';
+import type {
+  LegacyEvidenceProvider,
+  RetrievedEvidenceItem,
+} from './server/providers/evidenceRetrieval';
+import { GeminiClaimUnderstandingProvider } from './server/providers/geminiClaimUnderstanding';
+import { GoogleFactCheckProvider } from './server/providers/googleFactCheck';
+import { TavilySearchProvider } from './server/providers/tavilySearch';
+import type { ProviderExecutionContext } from './src/types/providers';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-const STOPWORDS = new Set([
-  'about',
-  'after',
-  'all',
-  'also',
-  'always',
-  'and',
-  'any',
-  'are',
-  'because',
-  'been',
-  'between',
-  'but',
-  'can',
-  'claim',
-  'claims',
-  'could',
-  'does',
-  'each',
-  'every',
-  'for',
-  'from',
-  'has',
-  'have',
-  'how',
-  'into',
-  'its',
-  'may',
-  'more',
-  'most',
-  'never',
-  'not',
-  'only',
-  'our',
-  'over',
-  'some',
-  'such',
-  'than',
-  'that',
-  'the',
-  'their',
-  'them',
-  'then',
-  'there',
-  'these',
-  'they',
-  'this',
-  'those',
-  'through',
-  'under',
-  'using',
-  'very',
-  'was',
-  'were',
-  'what',
-  'when',
-  'where',
-  'which',
-  'while',
-  'who',
-  'will',
-  'with',
-  'would',
-  'your',
-]);
+const EVIDENCE_REQUEST_TIMEOUT_MS = 6000;
 
 function stripHtml(raw: string): string {
   return raw
@@ -94,32 +40,14 @@ function stripHtml(raw: string): string {
     .trim();
 }
 
-function buildSearchQuery(input: string): string {
-  let sourceText = input;
-  const trimmed = input.trim();
-  if (/^https?:\/\/[^\s]+$/i.test(trimmed)) {
-    try {
-      const parsed = new URL(trimmed);
-      const hostParts = parsed.hostname.replace(/^www\./i, '').split('.');
-      const domainRoot = hostParts.slice(0, -1).join(' ');
-      const pathWords = parsed.pathname.replace(/[-_/.,]+/g, ' ');
-      sourceText = `${domainRoot} ${pathWords}`;
-    } catch {
-      sourceText = trimmed;
-    }
-  }
-
-  const cleaned = sourceText
-    .replace(/https?:\/\/[^\s]+/gi, ' ')
-    .replace(/[^a-zA-Z0-9\s-]/g, ' ')
-    .trim();
-  const tokens = cleaned
-    .split(/\s+/)
-    .filter((t) => t.length >= 2 && !STOPWORDS.has(t.toLowerCase()));
-  return tokens.slice(0, 7).join(' ') || cleaned.slice(0, 60);
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
-async function fetchWikipediaResults(searchTerm: string): Promise<RetrievedEvidenceItem[]> {
+async function fetchWikipediaResults(
+  searchTerm: string,
+  context: ProviderExecutionContext
+): Promise<RetrievedEvidenceItem[]> {
   if (!searchTerm.trim()) return [];
   const url = new URL('https://en.wikipedia.org/w/api.php');
   url.searchParams.set('action', 'query');
@@ -128,17 +56,66 @@ async function fetchWikipediaResults(searchTerm: string): Promise<RetrievedEvide
   url.searchParams.set('srlimit', '3');
   url.searchParams.set('format', 'json');
 
-  const resp = await fetch(url.toString(), {
-    headers: { 'User-Agent': 'TrustLensPrototype/1.0 (College Project)' },
-    signal: AbortSignal.timeout(4500),
-  });
-  if (!resp.ok) {
-    throw new Error(`Wikipedia API HTTP ${resp.status}`);
-  }
-  const data = (await resp.json()) as {
-    query?: { search?: Array<{ pageid: number; title: string; snippet: string }> };
-  };
-  const hits = data.query?.search ?? [];
+  const hits = await withProviderTimeout(
+    'wikipedia',
+    context,
+    4500,
+    async (signal) => {
+      const response = await fetch(url.toString(), {
+        headers: { 'User-Agent': 'TrustLensPrototype/1.0 (College Project)' },
+        signal,
+      });
+      if (!response.ok) {
+        throw providerHttpError(
+          'wikipedia',
+          response.status,
+          parseRetryAfterMs(response.headers.get('Retry-After'))
+        );
+      }
+
+      let payload: unknown;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new EvidenceRetrievalProviderError(
+          'error',
+          'WIKIPEDIA_INVALID_RESPONSE'
+        );
+      }
+      if (!isRecord(payload) || !isRecord(payload.query) ||
+        !Array.isArray(payload.query.search)) {
+        throw new EvidenceRetrievalProviderError(
+          'error',
+          'WIKIPEDIA_INVALID_RESPONSE'
+        );
+      }
+
+      const results: Array<{ pageid: number; title: string; snippet: string }> = [];
+      for (const hit of payload.query.search) {
+        if (
+          !isRecord(hit) ||
+          typeof hit.pageid !== 'number' ||
+          !Number.isSafeInteger(hit.pageid) ||
+          typeof hit.title !== 'string' ||
+          !hit.title.trim() ||
+          hit.title.length > 1000 ||
+          typeof hit.snippet !== 'string' ||
+          hit.snippet.length > 8000
+        ) {
+          throw new EvidenceRetrievalProviderError(
+            'error',
+            'WIKIPEDIA_INVALID_RESPONSE'
+          );
+        }
+        results.push({
+          pageid: hit.pageid,
+          title: hit.title,
+          snippet: hit.snippet,
+        });
+      }
+      return results;
+    }
+  );
   const retrievedAt = new Date().toISOString();
 
   // Fetch fuller summary for top 2 hits via REST summary API when available
@@ -150,22 +127,35 @@ async function fetchWikipediaResults(searchTerm: string): Promise<RetrievedEvide
 
       if (idx < 2) {
         try {
-          const sumResp = await fetch(
-            `https://en.wikipedia.org/api/rest_v1/page/summary/${encodedTitle}`,
-            {
-              headers: { 'User-Agent': 'TrustLensPrototype/1.0 (College Project)' },
-              signal: AbortSignal.timeout(3000),
+          const sumJson = await withProviderTimeout(
+            'wikipedia',
+            context,
+            3000,
+            async (signal) => {
+              const summaryResponse = await fetch(
+                `https://en.wikipedia.org/api/rest_v1/page/summary/${encodedTitle}`,
+                {
+                  headers: {
+                    'User-Agent': 'TrustLensPrototype/1.0 (College Project)',
+                  },
+                  signal,
+                }
+              );
+              if (!summaryResponse.ok) return null;
+              return await summaryResponse.json() as unknown;
             }
           );
-          if (sumResp.ok) {
-            const sumJson = (await sumResp.json()) as { extract?: string };
-            if (sumJson.extract && sumJson.extract.trim().length > summary.length) {
-              summary = sumJson.extract.trim().slice(0, 360);
-              if (sumJson.extract.trim().length > 360) summary += '...';
-            }
+          if (
+            isRecord(sumJson) &&
+            typeof sumJson.extract === 'string' &&
+            sumJson.extract.trim().length > summary.length
+          ) {
+            summary = sumJson.extract.trim().slice(0, 360);
+            if (sumJson.extract.trim().length > 360) summary += '...';
           }
-        } catch {
-          // Retain search snippet if summary call times out
+        } catch (error) {
+          if (context.signal.aborted) throw error;
+          // Retain search snippet if summary call fails.
         }
       }
 
@@ -183,7 +173,10 @@ async function fetchWikipediaResults(searchTerm: string): Promise<RetrievedEvide
   return results;
 }
 
-async function fetchDuckDuckGoResult(searchTerm: string): Promise<RetrievedEvidenceItem[]> {
+async function fetchDuckDuckGoResult(
+  searchTerm: string,
+  context: ProviderExecutionContext
+): Promise<RetrievedEvidenceItem[]> {
   if (!searchTerm.trim()) return [];
   const url = new URL('https://api.duckduckgo.com/');
   url.searchParams.set('q', searchTerm);
@@ -191,21 +184,58 @@ async function fetchDuckDuckGoResult(searchTerm: string): Promise<RetrievedEvide
   url.searchParams.set('no_html', '1');
   url.searchParams.set('skip_disambig', '1');
 
-  const resp = await fetch(url.toString(), {
-    headers: { 'User-Agent': 'TrustLensPrototype/1.0 (College Project)' },
-    signal: AbortSignal.timeout(4000),
-  });
-  if (!resp.ok) {
-    throw new Error(`DuckDuckGo API HTTP ${resp.status}`);
-  }
-  const data = (await resp.json()) as {
-    Heading?: string;
-    AbstractText?: string;
-    AbstractURL?: string;
-    AbstractSource?: string;
-  };
+  const data = await withProviderTimeout(
+    'duckduckgo',
+    context,
+    4000,
+    async (signal) => {
+      const response = await fetch(url.toString(), {
+        headers: { 'User-Agent': 'TrustLensPrototype/1.0 (College Project)' },
+        signal,
+      });
+      if (!response.ok) {
+        throw providerHttpError(
+          'duckduckgo',
+          response.status,
+          parseRetryAfterMs(response.headers.get('Retry-After'))
+        );
+      }
 
-  if (data.AbstractText && data.AbstractURL && data.Heading) {
+      let payload: unknown;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new EvidenceRetrievalProviderError(
+          'error',
+          'DUCKDUCKGO_INVALID_RESPONSE'
+        );
+      }
+      if (!isRecord(payload)) {
+        throw new EvidenceRetrievalProviderError(
+          'error',
+          'DUCKDUCKGO_INVALID_RESPONSE'
+        );
+      }
+      for (const key of ['Heading', 'AbstractText', 'AbstractURL', 'AbstractSource']) {
+        if (payload[key] !== undefined && typeof payload[key] !== 'string') {
+          throw new EvidenceRetrievalProviderError(
+            'error',
+            'DUCKDUCKGO_INVALID_RESPONSE'
+          );
+        }
+      }
+      return payload;
+    }
+  );
+
+  if (
+    typeof data.AbstractText === 'string' &&
+    data.AbstractText &&
+    typeof data.AbstractURL === 'string' &&
+    data.AbstractURL &&
+    typeof data.Heading === 'string' &&
+    data.Heading
+  ) {
     const trimmedSummary =
       data.AbstractText.length > 360
         ? `${data.AbstractText.slice(0, 360)}...`
@@ -214,7 +244,11 @@ async function fetchDuckDuckGoResult(searchTerm: string): Promise<RetrievedEvide
     return [
       {
         id: `LIVE-DDG-${Buffer.from(data.AbstractURL).toString('base64').slice(0, 8)}`,
-        title: `${data.Heading} (${data.AbstractSource || 'DuckDuckGo Instant Answer'})`,
+        title: `${data.Heading} (${
+          typeof data.AbstractSource === 'string' && data.AbstractSource
+            ? data.AbstractSource
+            : 'DuckDuckGo Instant Answer'
+        })`,
         url: data.AbstractURL,
         summary: trimmedSummary,
         provider: 'DuckDuckGo Instant Answer',
@@ -228,103 +262,42 @@ async function fetchDuckDuckGoResult(searchTerm: string): Promise<RetrievedEvide
 
 async function startServer() {
   const app = express();
+  const providerConfiguration = loadServerProviderConfiguration();
+  const geminiProvider = new GeminiClaimUnderstandingProvider(
+    providerConfiguration.gemini
+  );
+  const tavilyProvider = new TavilySearchProvider(providerConfiguration.tavily);
+  const googleFactCheckProvider = new GoogleFactCheckProvider(
+    providerConfiguration.googleFactCheck
+  );
+  const legacyEvidenceProviders: LegacyEvidenceProvider[] = [
+    { id: 'wikipedia', search: fetchWikipediaResults },
+    { id: 'duckduckgo', search: fetchDuckDuckGoResult },
+  ];
+  const claimRequestLimiter = new InMemoryClaimRequestLimiter();
+  // Per process: 10 requests per IP per minute and at most 4 concurrent retrievals.
+  const evidenceRetrievalLimiter = new InMemoryClaimRequestLimiter({
+    requestsPerWindow: 10,
+    windowMs: 60_000,
+    maxConcurrent: 4,
+  });
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true, service: 'trustlens-evidence-proxy' });
   });
 
-  app.post('/api/evidence/retrieve', async (req: Request, res: Response) => {
-    const rawQuery = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
-    const rawSubclaims: string[] = Array.isArray(req.body?.subclaims)
-      ? req.body.subclaims.filter((s: unknown): s is string => typeof s === 'string').slice(0, 4)
-      : [];
-
-    if (!rawQuery) {
-      res.status(400).json({
-        status: 'error',
-        message: 'A non-empty query is required for evidence retrieval.',
-        items: [],
-      });
-      return;
-    }
-
-    const queries = rawSubclaims.length > 0 ? rawSubclaims : [rawQuery];
-    const searchTerms = Array.from(
-      new Set(queries.map((q) => buildSearchQuery(q)).filter((q) => q.length >= 2))
-    ).slice(0, 3);
-
-    if (searchTerms.length === 0) {
-      res.json({
-        status: 'no_results',
-        message: 'No searchable topic keywords could be extracted from the entered text.',
-        items: [],
-      });
-      return;
-    }
-
-    try {
-      const collected: RetrievedEvidenceItem[] = [];
-      let anyProviderSucceeded = false;
-
-      for (const term of searchTerms) {
-        const [wikiRes, ddgRes] = await Promise.allSettled([
-          fetchWikipediaResults(term),
-          fetchDuckDuckGoResult(term),
-        ]);
-
-        if (wikiRes.status === 'fulfilled') {
-          anyProviderSucceeded = true;
-          collected.push(...wikiRes.value);
-        }
-        if (ddgRes.status === 'fulfilled') {
-          anyProviderSucceeded = true;
-          collected.push(...ddgRes.value);
-        }
-      }
-
-      if (!anyProviderSucceeded) {
-        res.json({
-          status: 'unavailable',
-          message:
-            'Live public evidence services were unreachable or timed out. Falling back to local evaluation.',
-          items: [],
-        });
-        return;
-      }
-
-      // Deduplicate by URL and limit to 6 items
-      const dedupedMap = new Map<string, RetrievedEvidenceItem>();
-      for (const item of collected) {
-        if (!dedupedMap.has(item.url)) {
-          dedupedMap.set(item.url, item);
-        }
-      }
-      const items = Array.from(dedupedMap.values()).slice(0, 6);
-
-      if (items.length === 0) {
-        res.json({
-          status: 'no_results',
-          message:
-            'Live search completed across public sources (Wikipedia & DuckDuckGo), but no relevant articles matched.',
-          items: [],
-        });
-        return;
-      }
-
-      res.json({
-        status: 'ok',
-        message: `Retrieved ${items.length} public source record(s) from Wikipedia / DuckDuckGo.`,
-        items,
-      });
-    } catch {
-      res.json({
-        status: 'unavailable',
-        message: 'Live retrieval encountered a network error. Using local fallback.',
-        items: [],
-      });
-    }
-  });
+  registerClaimUnderstandingRoute(app, geminiProvider, claimRequestLimiter);
+  registerEvidenceRetrievalRoute(
+    app,
+    {
+      tavily: tavilyProvider,
+      legacy: legacyEvidenceProviders,
+      factCheck: googleFactCheckProvider,
+    },
+    evidenceRetrievalLimiter,
+    EVIDENCE_REQUEST_TIMEOUT_MS
+  );
 
   const isProd = process.env.NODE_ENV === 'production';
 

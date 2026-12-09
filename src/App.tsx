@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FlaskConical, Menu, Moon, RotateCcw, Sun } from 'lucide-react';
+import { Menu, Moon, Sun } from 'lucide-react';
 import { ClaimVerificationView } from './components/ClaimVerificationView';
 import { DashboardView } from './components/DashboardView';
 import { MethodologyView } from './components/MethodologyView';
@@ -7,39 +7,22 @@ import { PrivacyAssessmentView } from './components/PrivacyAssessmentView';
 import { NavSection, Sidebar } from './components/Sidebar';
 import { UnifiedReportView } from './components/UnifiedReportView';
 import { WhatIfView } from './components/WhatIfView';
-import {
-  CLAIM_PRESETS,
-  PRIVACY_FORM_PRESETS,
-  SCHOLARSHIP_DEMO_SCENARIO,
-} from './data/sampleDataset';
-import {
-  analyzeClaimAgainstDemoDataset,
-  analyzeClaimWithLiveFallback,
-} from './engine/claimVerifier';
+import { analyzeClaimWithEvidenceRetrieval } from './engine/claimVerifier';
 import { analyzePrivacyText } from './engine/privacyAnalyzer';
 import { buildUnifiedReport } from './engine/reportBuilder';
 import { runWhatIfScenarios } from './engine/whatIfEngine';
-import { updateSessionInput } from './workspace/sessionInputs';
-import type { SessionInputField } from './workspace/sessionInputs';
 import {
-  AppMode,
-  DEMO_WORKSPACE_KEY,
   REAL_WORKSPACE_KEY,
   WorkspaceState,
-  emptyWorkspace,
-  hasStoredWorkspace,
-  loadWorkspace,
+  loadWorkspaceIncludingLegacyHistory,
   metricRecords,
-  migrateLegacyInputs,
-  migrateLegacyWorkspace,
   saveWorkspace,
 } from './workspace/store';
 import {
   AnalysisHistoryRecord,
   ClaimAnalysisResult,
-  DataProvenance,
-  ClaimVerificationMode,
   DataCategoryId,
+  DataProvenance,
   PrivacyAnalysisResult,
   SensitivityLevel,
   UnifiedTrustLensReport,
@@ -51,127 +34,20 @@ const SECTION_TITLES: Record<NavSection, string> = {
   privacy: 'Privacy Risk Assessment',
   whatif: 'What-If Analysis',
   report: 'Unified TrustLens Report',
-  methodology: 'Methodology & Sample Dataset',
+  methodology: 'Methodology',
 };
 
-function createInitialDemoBundle(): WorkspaceState {
-  // 1. Primary Fictional Scholarship Demo
-  const scholarshipClaim = analyzeClaimAgainstDemoDataset(
-    SCHOLARSHIP_DEMO_SCENARIO.claimText
-  );
-  const scholarshipPrivacy = analyzePrivacyText(
-    SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText,
-    'demo'
-  );
-
-  const scholarshipWhatIf = runWhatIfScenarios({
-    detectedCategoryIds: scholarshipPrivacy.detectedCategories.map(
-      (category) => category.categoryId
-    ),
-    overallSensitivity: scholarshipPrivacy.overallSensitivity,
-    hasDeletionPolicyDisclosed: false,
-    claimAnalysis: scholarshipClaim,
-  });
-
-  const scholarshipReport = buildUnifiedReport({
-    title: SCHOLARSHIP_DEMO_SCENARIO.title,
-    isDemoScenario: true,
-    claimAnalysis: scholarshipClaim,
-    privacyAnalysis: scholarshipPrivacy,
-    whatIfOutcomes: scholarshipWhatIf,
-  });
-
-  // 2. Supported Community Grant Demo
-  const grantClaim = analyzeClaimAgainstDemoDataset(CLAIM_PRESETS[1].input);
-  const grantPrivacy = analyzePrivacyText(PRIVACY_FORM_PRESETS[2].text, 'demo');
-
-  const grantWhatIf = runWhatIfScenarios({
-    detectedCategoryIds: grantPrivacy.detectedCategories.map(
-      (category) => category.categoryId
-    ),
-    overallSensitivity: grantPrivacy.overallSensitivity,
-    hasDeletionPolicyDisclosed: true,
-    claimAnalysis: grantClaim,
-  });
-
-  const grantReport = buildUnifiedReport({
-    title: 'BrightFuture Community Grant Check (DEMO DATA)',
-    isDemoScenario: true,
-    claimAnalysis: grantClaim,
-    privacyAnalysis: grantPrivacy,
-    whatIfOutcomes: grantWhatIf,
-  });
-
-  // 3. Inconclusive Fellowship Demo
-  const fellowshipClaim = analyzeClaimAgainstDemoDataset(CLAIM_PRESETS[2].input);
-  const fellowshipPrivacy = analyzePrivacyText(
-    PRIVACY_FORM_PRESETS[1].text,
-    'demo'
-  );
-
-  const fellowshipWhatIf = runWhatIfScenarios({
-    detectedCategoryIds: fellowshipPrivacy.detectedCategories.map(
-      (category) => category.categoryId
-    ),
-    overallSensitivity: fellowshipPrivacy.overallSensitivity,
-    hasDeletionPolicyDisclosed: false,
-    claimAnalysis: fellowshipClaim,
-  });
-
-  const fellowshipReport = buildUnifiedReport({
-    title: 'NovaTech Fellowship & Wallet Check (DEMO DATA)',
-    isDemoScenario: true,
-    claimAnalysis: fellowshipClaim,
-    privacyAnalysis: fellowshipPrivacy,
-    whatIfOutcomes: fellowshipWhatIf,
-  });
-
-  const initialHistory: AnalysisHistoryRecord[] = [
-    {
-      id: scholarshipReport.id,
-      title: scholarshipReport.title,
-      createdAt: scholarshipReport.generatedAt,
-      claimVerdict: scholarshipClaim.verdict,
-      privacyLevel: scholarshipPrivacy.overallSensitivity,
-      detectedCategoryCount: scholarshipPrivacy.detectedCategories.length,
-      provenance: 'demo',
-      isDemo: true,
-      report: scholarshipReport,
-    },
-    {
-      id: grantReport.id,
-      title: grantReport.title,
-      createdAt: grantReport.generatedAt,
-      claimVerdict: grantClaim.verdict,
-      privacyLevel: grantPrivacy.overallSensitivity,
-      detectedCategoryCount: grantPrivacy.detectedCategories.length,
-      provenance: 'demo',
-      isDemo: true,
-      report: grantReport,
-    },
-    {
-      id: fellowshipReport.id,
-      title: fellowshipReport.title,
-      createdAt: fellowshipReport.generatedAt,
-      claimVerdict: fellowshipClaim.verdict,
-      privacyLevel: fellowshipPrivacy.overallSensitivity,
-      detectedCategoryCount: fellowshipPrivacy.detectedCategories.length,
-      provenance: 'demo',
-      isDemo: true,
-      report: fellowshipReport,
-    },
-  ];
-
-  return {
-    ...emptyWorkspace(),
-    claimResult: scholarshipClaim,
-    privacyResult: scholarshipPrivacy,
-    selectedCategories: scholarshipPrivacy.detectedCategories.map(
-      (category) => category.categoryId
-    ),
-    hasDeletionDisclosed: false,
-    history: initialHistory,
-  };
+function getAnalysisProvenance(
+  claim: ClaimAnalysisResult | null,
+  privacy: PrivacyAnalysisResult | null
+): DataProvenance {
+  if (claim?.provenance === 'demo' || privacy?.provenance === 'demo') {
+    return 'demo';
+  }
+  if (claim?.provenance === 'benchmark' || privacy?.provenance === 'benchmark') {
+    return 'benchmark';
+  }
+  return 'real_user';
 }
 
 function computeSensitivityForCategories(
@@ -206,59 +82,18 @@ function computeSensitivityForCategories(
   return 'Low';
 }
 
-function getAnalysisProvenance(
-  targetMode: AppMode,
-  claim: ClaimAnalysisResult | null,
-  privacy: PrivacyAnalysisResult | null,
-  isDemoFlag = false
-): DataProvenance {
-  if (
-    targetMode === 'demo' ||
-    isDemoFlag ||
-    claim?.provenance === 'demo' ||
-    privacy?.provenance === 'demo'
-  ) {
-    return 'demo';
-  }
-
-  if (
-    claim?.provenance === 'benchmark' ||
-    privacy?.provenance === 'benchmark'
-  ) {
-    return 'benchmark';
-  }
-
-  return 'real_user';
-}
-
 export default function App() {
-  const [legacyMigration] = useState(() => migrateLegacyInputs());
-
-  const [realWorkspace, setRealWorkspace] = useState<WorkspaceState>(() => {
-    if (!legacyMigration.failed) {
-      migrateLegacyWorkspace();
-    }
-
-    return loadWorkspace(REAL_WORKSPACE_KEY);
-  });
-
-  // The application always starts in Real Analysis.
-  const [mode, setMode] = useState<AppMode>('real');
+  const [workspace, setWorkspace] = useState<WorkspaceState>(
+    () => loadWorkspaceIncludingLegacyHistory()
+  );
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() =>
     document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
   );
 
-  const [demoWorkspace, setDemoWorkspace] = useState<WorkspaceState | null>(
-    () =>
-      hasStoredWorkspace(DEMO_WORKSPACE_KEY)
-        ? loadWorkspace(DEMO_WORKSPACE_KEY)
-        : null
-  );
-
-  const [sessionInputs, setSessionInputs] = useState(
-    () => legacyMigration.sessionInputs
-  );
+  const [claimInput, setClaimInput] = useState(workspace.claimInput);
+  const [privacyInput, setPrivacyInput] = useState(workspace.privacyInput);
+  const [workspaceChanged, setWorkspaceChanged] = useState(false);
 
   const [activeSection, setActiveSection] =
     useState<NavSection>('dashboard');
@@ -269,42 +104,12 @@ export default function App() {
 
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  const [legacyNotice] = useState<string | null>(() =>
-    legacyMigration.failed
-      ? legacyMigration.recovered
-        ? 'Legacy inputs are available in this session, but cleanup could not be completed safely. Original storage was retained and workspace autosave is paused.'
-        : 'Workspace migration could not be completed safely. Stored data was retained and workspace autosave is paused.'
-      : legacyMigration.recovered
-        ? 'Legacy inputs were recovered into this session. They will disappear after a refresh unless saved elsewhere.'
-        : null
-  );
-
-  const [confirmingReset, setConfirmingReset] = useState(false);
-
-  const isDemoMode = mode === 'demo';
-
-  // Restore the appropriate workspace without mixing real and demo data.
-  const workspace: WorkspaceState = useMemo(() => {
-    if (!isDemoMode) return realWorkspace;
-
-    return demoWorkspace ?? createInitialDemoBundle();
-  }, [isDemoMode, realWorkspace, demoWorkspace]);
-
-  const updateWorkspace = (
-    patch: Partial<WorkspaceState>,
-    targetMode: AppMode = mode
-  ) => {
-    if (targetMode === 'demo') {
-      setDemoWorkspace((previous) => ({
-        ...(previous ?? createInitialDemoBundle()),
-        ...patch,
-      }));
-    } else {
-      setRealWorkspace((previous) => ({
-        ...previous,
-        ...patch,
-      }));
-    }
+  const updateWorkspace = (patch: Partial<WorkspaceState>) => {
+    setWorkspaceChanged(true);
+    setWorkspace((previous) => ({
+      ...previous,
+      ...patch,
+    }));
   };
 
   // Apply and persist the selected theme.
@@ -318,18 +123,15 @@ export default function App() {
     }
   }, [theme]);
 
-  // Persist workspaces independently.
+  // Persist the single active workspace; legacy demo storage is read-only.
   useEffect(() => {
-    if (!legacyMigration.failed && !isDemoMode) {
-      saveWorkspace(REAL_WORKSPACE_KEY, realWorkspace);
+    if (!workspaceChanged) return;
+    if (!saveWorkspace(REAL_WORKSPACE_KEY, workspace)) {
+      setStatusNotice(
+        'Workspace changes could not be saved. Existing browser data was left unchanged.'
+      );
     }
-  }, [isDemoMode, realWorkspace, legacyMigration.failed]);
-
-  useEffect(() => {
-    if (!legacyMigration.failed && isDemoMode && demoWorkspace) {
-      saveWorkspace(DEMO_WORKSPACE_KEY, demoWorkspace);
-    }
-  }, [isDemoMode, demoWorkspace, legacyMigration.failed]);
+  }, [workspace, workspaceChanged]);
 
   useEffect(() => {
     if (!statusNotice) return;
@@ -339,21 +141,9 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [statusNotice]);
 
-  useEffect(() => {
-    if (!confirmingReset) return;
-
-    const timer = setTimeout(() => setConfirmingReset(false), 4000);
-
-    return () => clearTimeout(timer);
-  }, [confirmingReset]);
-
-  const claimInput = sessionInputs[mode].claim;
-  const privacyInput = sessionInputs[mode].privacy;
-
-  const setSessionInput = (field: SessionInputField, value: string) => {
-    setSessionInputs((previous) =>
-      updateSessionInput(previous, mode, field, value)
-    );
+  const setSessionInput = (field: 'claim' | 'privacy', value: string) => {
+    if (field === 'claim') setClaimInput(value);
+    else setPrivacyInput(value);
   };
 
   const {
@@ -390,34 +180,21 @@ export default function App() {
       ? 'TrustLens Claim Assessment Report'
       : privacyResult
         ? 'TrustLens Privacy Risk Assessment Report'
-        : isDemoMode
-          ? 'TrustLens Demo Report'
-          : 'TrustLens Workspace Report';
-
-    const provenance = getAnalysisProvenance(
-      mode,
-      claimResult,
-      privacyResult
-    );
+        : 'TrustLens Workspace Report';
+    const provenance = getAnalysisProvenance(claimResult, privacyResult);
 
     return buildUnifiedReport({
       provenance,
-      title:
-        provenance === 'demo' &&
-        claimResult?.input === SCHOLARSHIP_DEMO_SCENARIO.claimText
-          ? SCHOLARSHIP_DEMO_SCENARIO.title
-          : customTitle,
+      title: customTitle,
       isDemoScenario: provenance === 'demo',
       claimAnalysis: claimResult,
       privacyAnalysis: privacyResult,
       whatIfOutcomes,
     });
   }, [
-    mode,
     claimResult,
     privacyResult,
     whatIfOutcomes,
-    isDemoMode,
   ]);
 
   const appendReportToHistory = (
@@ -426,9 +203,7 @@ export default function App() {
     nextCats: DataCategoryId[],
     deletionDisclosed: boolean,
     customTitle?: string,
-    isDemoFlag = false,
-    includeOriginalClaimText = false,
-    targetMode: AppMode = mode
+    includeOriginalClaimText = false
   ) => {
     const outcomes = runWhatIfScenarios({
       detectedCategoryIds: nextCats,
@@ -439,16 +214,10 @@ export default function App() {
       claimAnalysis: nextClaim,
     });
 
-    const provenance = getAnalysisProvenance(
-      targetMode,
-      nextClaim,
-      nextPrivacy,
-      isDemoFlag
-    );
-
     const title =
       customTitle ??
       (nextClaim ? 'Claim Assessment Report' : 'Privacy Notice Assessment');
+    const provenance = getAnalysisProvenance(nextClaim, nextPrivacy);
 
     const report = buildUnifiedReport({
       title,
@@ -476,77 +245,40 @@ export default function App() {
       report,
     };
 
-    // Use functional updates to avoid overwriting history created while
-    // an asynchronous analysis was running.
-    if (targetMode === 'demo') {
-      setDemoWorkspace((previous) => {
-        const base = previous ?? createInitialDemoBundle();
-
-        return {
-          ...base,
-          history: [record, ...base.history],
-        };
-      });
-    } else {
-      setRealWorkspace((previous) => ({
-        ...previous,
-        history: [record, ...previous.history],
-      }));
-    }
+    setWorkspaceChanged(true);
+    setWorkspace((previous) => ({
+      ...previous,
+      history: [record, ...previous.history],
+    }));
   };
 
-  const handleAnalyzeClaim = async (
-    input: string,
-    analysisMode: ClaimVerificationMode = 'auto'
-  ) => {
-    // Capture the workspace before awaiting evidence retrieval.
-    const targetMode = mode;
-    const targetWorkspace =
-      targetMode === 'demo'
-        ? demoWorkspace ?? createInitialDemoBundle()
-        : realWorkspace;
-
-    const analyzed = await analyzeClaimWithLiveFallback(input, analysisMode);
-
-    const result =
-      targetMode === 'demo'
-        ? { ...analyzed, provenance: 'demo' as const }
-        : analyzed;
-
-    updateWorkspace({ claimResult: result }, targetMode);
+  const handleAnalyzeClaim = async (input: string) => {
+    const result = await analyzeClaimWithEvidenceRetrieval(input);
+    updateWorkspace({ claimResult: result });
     setArchivedReport(null);
 
     appendReportToHistory(
       result,
-      targetWorkspace.privacyResult,
-      targetWorkspace.selectedCategories,
-      targetWorkspace.hasDeletionDisclosed,
-      undefined,
-      result.provenance === 'demo',
-      false,
-      targetMode
+      workspace.privacyResult,
+      workspace.selectedCategories,
+      workspace.hasDeletionDisclosed
     );
 
     setStatusNotice(
-      `Claim evaluated (${result.sourceMode}): ${result.verdict} · Evidence Match: ${result.evidenceMatchStatus}`
+      result.sourceMode === 'Live Evidence Retrieval Unavailable'
+        ? `Claim analysis unavailable: ${result.retrievalStatus}`
+        : `Claim evaluated (${result.sourceMode}): ${result.verdict} · Evidence Match: ${result.evidenceMatchStatus}`
     );
   };
 
   const handleClearClaim = () => {
-    setSessionInput('claim', '');
+    setClaimInput('');
     updateWorkspace({ claimResult: null });
     setArchivedReport(null);
   };
 
   const handleAnalyzePrivacy = (text: string) => {
-    // Capture the workspace mode before processing the submitted text.
-    const targetMode = mode;
-
-    // Provenance is determined by the selected workspace, not text similarity.
-    const provenance: DataProvenance =
-      targetMode === 'demo' ? 'demo' : 'real_user';
-
-    const result = analyzePrivacyText(text, provenance);
+    const result = analyzePrivacyText(text);
 
     const detectedIds = result.detectedCategories.map(
       (category) => category.categoryId
@@ -556,14 +288,11 @@ export default function App() {
       disclosure.toLowerCase().includes('consent withdrawal')
     );
 
-    updateWorkspace(
-      {
-        privacyResult: result,
-        selectedCategories: detectedIds,
-        hasDeletionDisclosed: hasDeletion,
-      },
-      targetMode
-    );
+    updateWorkspace({
+      privacyResult: result,
+      selectedCategories: detectedIds,
+      hasDeletionDisclosed: hasDeletion,
+    });
 
     setArchivedReport(null);
 
@@ -571,11 +300,7 @@ export default function App() {
       claimResult,
       result,
       detectedIds,
-      hasDeletion,
-      undefined,
-      provenance === 'demo',
-      false,
-      targetMode
+      hasDeletion
     );
 
     setStatusNotice(
@@ -584,7 +309,7 @@ export default function App() {
   };
 
   const handleClearPrivacy = () => {
-    setSessionInput('privacy', '');
+    setPrivacyInput('');
     updateWorkspace({
       privacyResult: null,
       selectedCategories: [],
@@ -619,138 +344,10 @@ export default function App() {
     );
   };
 
-  const handleRunScholarshipDemo = () => {
-    const claimRes = analyzeClaimAgainstDemoDataset(
-      SCHOLARSHIP_DEMO_SCENARIO.claimText
-    );
-
-    const privacyRes = analyzePrivacyText(
-      SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText,
-      'demo'
-    );
-
-    const detectedIds = privacyRes.detectedCategories.map(
-      (category) => category.categoryId
-    );
-
-    const outcomes = runWhatIfScenarios({
-      detectedCategoryIds: detectedIds,
-      overallSensitivity: privacyRes.overallSensitivity,
-      hasDeletionPolicyDisclosed: false,
-      claimAnalysis: claimRes,
-    });
-
-    const report = buildUnifiedReport({
-      title: SCHOLARSHIP_DEMO_SCENARIO.title,
-      provenance: 'demo',
-      isDemoScenario: true,
-      claimAnalysis: claimRes,
-      privacyAnalysis: privacyRes,
-      whatIfOutcomes: outcomes,
-    });
-
-    const record: AnalysisHistoryRecord = {
-      id: report.id,
-      title: report.title,
-      createdAt: report.generatedAt,
-      provenance: 'demo',
-      claimVerdict: claimRes.verdict,
-      privacyLevel: privacyRes.overallSensitivity,
-      detectedCategoryCount: detectedIds.length,
-      isDemo: true,
-      report,
-    };
-
-    const demoBase = demoWorkspace ?? createInitialDemoBundle();
-
-    setSessionInputs((previous) => ({
-      ...previous,
-      demo: {
-        claim: SCHOLARSHIP_DEMO_SCENARIO.claimText,
-        privacy: SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText,
-      },
-    }));
-
-    setDemoWorkspace({
-      ...demoBase,
-      claimResult: claimRes,
-      privacyResult: privacyRes,
-      selectedCategories: detectedIds,
-      hasDeletionDisclosed: false,
-      history: [record, ...demoBase.history],
-    });
-
-    setMode('demo');
-    setArchivedReport(null);
-    setActiveSection('report');
-
-    setStatusNotice(
-      'Loaded Fictional Scholarship Demo (DEMO DATA) across all modules.'
-    );
-  };
-
-  const handleResetDemo = () => {
-    const fresh = createInitialDemoBundle();
-
-    // Only the demo workspace is reset.
-    setDemoWorkspace(fresh);
-
-    setSessionInputs((previous) => ({
-      ...previous,
-      demo: {
-        claim: SCHOLARSHIP_DEMO_SCENARIO.claimText,
-        privacy: SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText,
-      },
-    }));
-
-    setArchivedReport(null);
-    setConfirmingReset(false);
-    setActiveSection('dashboard');
-
-    setStatusNotice('Demo workspace reset to the initial sample state.');
-  };
-
-  const handleEnterDemoMode = () => {
-    if (!demoWorkspace) {
-      setDemoWorkspace(createInitialDemoBundle());
-
-      setSessionInputs((previous) => ({
-        ...previous,
-        demo: {
-          claim: SCHOLARSHIP_DEMO_SCENARIO.claimText,
-          privacy: SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText,
-        },
-      }));
-    }
-
-    setMode('demo');
-    setArchivedReport(null);
-    setActiveSection('dashboard');
-
-    setStatusNotice(
-      'Demo Mode active — sample data only. Your real analyses are saved separately.'
-    );
-  };
-
-  const handleExitDemoMode = () => {
-    setMode('real');
-    setArchivedReport(null);
-    setActiveSection('dashboard');
-
-    setStatusNotice(
-      'Returned to Real Analysis. Your workspace is exactly as you left it.'
-    );
-  };
-
   const handleSaveCurrentReport = (
     includeOriginalClaimText: boolean
   ) => {
-    const provenance = getAnalysisProvenance(
-      mode,
-      claimResult,
-      privacyResult
-    );
-
+    const provenance = getAnalysisProvenance(claimResult, privacyResult);
     const report = buildUnifiedReport({
       title: liveReport.title,
       provenance,
@@ -837,18 +434,6 @@ export default function App() {
               </span>
             </div>
 
-            {isDemoMode && (
-              <span
-                role="status"
-                className="ml-1 inline-flex shrink-0 items-center gap-1.5 rounded-full border border-violet-500/50 bg-violet-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-violet-200"
-              >
-                <FlaskConical
-                  className="h-3.5 w-3.5"
-                  aria-hidden="true"
-                />
-                DEMO MODE
-              </span>
-            )}
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
@@ -881,67 +466,6 @@ export default function App() {
               </span>
             </button>
 
-            {isDemoMode ? (
-              <>
-                {confirmingReset ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleResetDemo}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 transition-colors whitespace-nowrap"
-                    >
-                      <RotateCcw
-                        className="h-3.5 w-3.5 shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span>Confirm Reset</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setConfirmingReset(false)}
-                      className="rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 transition-colors"
-                    >
-                      Cancel
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmingReset(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-white transition-colors whitespace-nowrap"
-                  >
-                    <RotateCcw
-                      className="h-3.5 w-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>Reset Demo</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={handleExitDemoMode}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 transition-colors whitespace-nowrap"
-                >
-                  <span>Return to Real Analysis</span>
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={handleEnterDemoMode}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-500/25 transition-colors whitespace-nowrap"
-              >
-                <FlaskConical
-                  className="h-3.5 w-3.5 shrink-0"
-                  aria-hidden="true"
-                />
-
-                <span className="hidden sm:inline">Explore Demo</span>
-                <span className="sm:hidden">Demo</span>
-              </button>
-            )}
           </div>
         </header>
 
@@ -952,17 +476,6 @@ export default function App() {
               className="mx-auto max-w-6xl rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-2.5 text-xs font-medium text-blue-200"
             >
               {statusNotice}
-            </div>
-          </div>
-        )}
-
-        {legacyNotice && (
-          <div className="no-print px-4 pt-4 sm:px-6 lg:px-8">
-            <div
-              role="status"
-              className="mx-auto max-w-6xl rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs font-medium text-amber-100"
-            >
-              {legacyNotice}
             </div>
           </div>
         )}
@@ -1045,12 +558,12 @@ export default function App() {
 
             {activeSection === 'dashboard' && (
               <DashboardView
-                history={metricRecords(history, mode)}
+                history={history}
+                metricHistory={metricRecords(history)}
                 activeClaim={claimResult}
                 activePrivacy={privacyResult}
                 activeWhatIf={whatIfOutcomes}
                 onNavigate={setActiveSection}
-                onRunScholarshipDemo={handleRunScholarshipDemo}
                 onOpenReportFromHistory={handleOpenReportFromHistory}
               />
             )}
@@ -1117,14 +630,11 @@ export default function App() {
                 onReturnToLiveWorkspace={() =>
                   setArchivedReport(null)
                 }
-                onRunScholarshipDemo={handleRunScholarshipDemo}
               />
             )}
 
             {activeSection === 'methodology' && (
-              <MethodologyView
-                onRunScholarshipDemo={handleRunScholarshipDemo}
-              />
+              <MethodologyView />
             )}
           </div>
         </main>

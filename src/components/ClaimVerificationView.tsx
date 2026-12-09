@@ -2,7 +2,6 @@ import { FormEvent, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
-  Database,
   ExternalLink,
   FileCheck2,
   FileText,
@@ -10,11 +9,9 @@ import {
   RotateCcw,
   Search,
 } from 'lucide-react';
-import { CLAIM_PRESETS } from '../data/sampleDataset';
 import { DocumentTextInput } from './DocumentTextInput';
 import {
   ClaimAnalysisResult,
-  ClaimVerificationMode,
   EvidenceRelevance,
 } from '../types/trustlens';
 import { UncertaintyTag, VerdictIndicator } from './UncertaintyTag';
@@ -23,7 +20,7 @@ interface ClaimVerificationViewProps {
   inputValue: string;
   onChangeInput: (val: string) => void;
   result: ClaimAnalysisResult | null;
-  onAnalyzeClaim: (input: string, mode: ClaimVerificationMode) => Promise<void> | void;
+  onAnalyzeClaim: (input: string) => Promise<void> | void;
   onClearClaim: () => void;
   onGoToPrivacy: () => void;
   onGoToReport: () => void;
@@ -66,7 +63,6 @@ export function ClaimVerificationView({
 }: ClaimVerificationViewProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [verificationMode, setVerificationMode] = useState<ClaimVerificationMode>('auto');
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -99,19 +95,7 @@ export function ClaimVerificationView({
     setValidationError(null);
     setIsLoading(true);
     try {
-      await onAnalyzeClaim(trimmed, verificationMode);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handlePresetClick = async (presetText: string, forceMode?: ClaimVerificationMode) => {
-    const modeToUse = forceMode ?? verificationMode;
-    setValidationError(null);
-    onChangeInput(presetText);
-    setIsLoading(true);
-    try {
-      await onAnalyzeClaim(presetText, modeToUse);
+      await onAnalyzeClaim(trimmed);
     } finally {
       setIsLoading(false);
     }
@@ -127,66 +111,9 @@ export function ClaimVerificationView({
               Claim &amp; URL Verification
             </h1>
             <p className="mt-1 text-xs leading-relaxed text-slate-400">
-              Queries free public evidence (Wikipedia &amp; DuckDuckGo summaries) with automatic fallback
-              to TrustLens&apos;s <span className="font-mono text-violet-300">DEMO DATA</span> dataset.
-              Unmatched claims return <span className="font-medium text-amber-300">Inconclusive</span>.
+              Searches public evidence (Wikipedia &amp; DuckDuckGo summaries). Search snippets provide
+              context only; unavailable retrieval and searches with no results remain Inconclusive.
             </p>
-          </div>
-
-          <div
-            role="group"
-            aria-label="Evidence Source Mode"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/80 p-1 shrink-0 self-start sm:self-auto"
-          >
-            <button
-              type="button"
-              disabled={isLoading}
-              onClick={() => setVerificationMode('auto')}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                verificationMode === 'auto'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Live + Demo Fallback
-            </button>
-            <button
-              type="button"
-              disabled={isLoading}
-              onClick={() => setVerificationMode('demo_only')}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                verificationMode === 'demo_only'
-                  ? 'bg-violet-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Demo Dataset Only
-            </button>
-          </div>
-        </div>
-
-        {/* Sample Presets */}
-        <div className="mt-5">
-          <p className="text-xs font-medium text-slate-400 mb-2">
-            Try sample scenarios (DEMO DATA &amp; Live Retrieval):
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {CLAIM_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                disabled={isLoading}
-                onClick={() =>
-                  handlePresetClick(
-                    preset.input,
-                    preset.badge === 'LIVE RETRIEVAL' ? 'auto' : verificationMode
-                  )
-                }
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-700/90 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-blue-500/50 hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap"
-              >
-                <span>{preset.label}</span>
-              </button>
-            ))}
           </div>
         </div>
 
@@ -203,11 +130,11 @@ export function ClaimVerificationView({
                 onChangeInput(e.target.value);
                 if (validationError) setValidationError(null);
               }}
-              placeholder="Enter a factual claim to retrieve public evidence (e.g. HTTPS encrypts browser traffic using TLS) or paste a DEMO DATA scenario..."
+              placeholder="Enter a factual claim to search for public evidence, or paste a website URL..."
               className="w-full rounded-lg border border-slate-700 bg-[#0B1120] px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
             <p className="mt-1.5 rounded-lg border border-blue-500/25 bg-blue-500/5 px-3 py-2.5 text-[11px] leading-relaxed text-slate-300">
-              Claim text and decomposed subclaims stay in app memory until you start verification, then are sent to the TrustLens backend. The backend derives search terms sent to Wikipedia and DuckDuckGo; it does not crawl the submitted page. Search summaries provide context, not proof. New saved analysis results and reports exclude original claim text by default. You can opt in for an individual report to keep the original claim text in browser localStorage. That choice is separate from external evidence retrieval. LocalStorage is not encrypted, and older historical reports may still contain claim text.
+              Claim text and decomposed subclaims stay in app memory until you start verification, then are sent to the TrustLens backend. For claim statements, the backend may send the text to Google Gemini only to decompose it; Gemini does not judge truth or generate evidence. Submitted URLs use deterministic decomposition instead. The backend derives search terms sent to Wikipedia and DuckDuckGo; it does not crawl the submitted page. Search summaries provide context, not proof. New saved analysis results and reports exclude original claim text by default. You can opt in for an individual report to keep the original claim text in browser localStorage. That choice is separate from external provider processing. LocalStorage is not encrypted, and older historical reports may still contain claim text.
             </p>
           </div>
 
@@ -292,8 +219,7 @@ export function ClaimVerificationView({
             No Claim Analyzed Yet
           </h2>
           <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-400">
-            Enter a claim or URL above, or choose one of the presets to inspect how TrustLens retrieves
-            public evidence or falls back to the built-in DEMO DATA dataset.
+            Enter a claim or URL above to search public evidence. Search results provide context and do not independently prove or refute a claim.
           </p>
         </section>
       )}
@@ -312,7 +238,9 @@ export function ClaimVerificationView({
                   className={
                     result.sourceMode === 'Live Evidence Retrieval'
                       ? 'text-blue-300'
-                      : 'text-violet-300'
+                      : result.sourceMode === 'Live Evidence Retrieval Unavailable'
+                        ? 'text-rose-300'
+                        : 'text-violet-300'
                   }
                 >
                   {result.sourceMode}
@@ -324,17 +252,29 @@ export function ClaimVerificationView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              {result.provenance === 'demo' && (
-                <span className="tl-badge tl-badge-inferred font-medium">
-                  {result.sourceMode === 'Demo Fallback Dataset'
-                    ? 'Live retrieval unavailable · fictional demo evidence used'
-                    : 'Demo dataset match — not real-world fact verification'}
-                </span>
-              )}
               <VerdictIndicator verdict={result.verdict} prefix="Claim Verdict" />
               <UncertaintyTag label={result.evidenceMatchStatus} prefix="Evidence Match" />
             </div>
           </div>
+
+          {result.sourceMode === 'Live Evidence Retrieval Unavailable' && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs leading-relaxed text-rose-200"
+            >
+              Evidence retrieval is unavailable. No evidence was used, and this result is not a verification.
+            </div>
+          )}
+
+          {result.sourceMode === 'Live Evidence Retrieval' &&
+            result.matchedEvidence.length === 0 && (
+              <div
+                role="status"
+                className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-xs leading-relaxed text-amber-200"
+              >
+                Search completed with no results. The claim is Inconclusive because no evidence was returned.
+              </div>
+            )}
 
           <div className="space-y-3">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -344,7 +284,9 @@ export function ClaimVerificationView({
                   className={`mt-0.5 text-xs font-semibold ${
                     result.sourceMode === 'Live Evidence Retrieval'
                       ? 'text-blue-300'
-                      : 'text-violet-300'
+                      : result.sourceMode === 'Live Evidence Retrieval Unavailable'
+                        ? 'text-rose-300'
+                        : 'text-violet-300'
                   }`}
                 >
                   {result.sourceMode}
@@ -355,6 +297,20 @@ export function ClaimVerificationView({
                 <p className="mt-0.5 text-xs text-slate-200">{result.retrievalStatus}</p>
               </div>
             </div>
+
+            {result.claimUnderstanding && (
+              <p
+                role="status"
+                className="rounded-lg border border-slate-800/90 bg-[#0B1120] px-3.5 py-2.5 text-xs text-slate-300"
+              >
+                {result.claimUnderstanding.decompositionSource === 'gemini'
+                  ? 'Gemini structured claim decomposition succeeded. Final verdicts remain determined by the evidence evaluation pipeline.'
+                  : result.claimUnderstanding.errorCode ===
+                      'GEMINI_URL_INPUT_SKIPPED'
+                    ? 'Gemini was not used for this URL input; deterministic decomposition was used.'
+                    : `Gemini claim understanding ${result.claimUnderstanding.providerStatus}; deterministic decomposition fallback was used.`}
+              </p>
+            )}
 
             <div>
               <p className="text-xs font-medium text-slate-400">Original Claim / URL</p>
@@ -441,48 +397,19 @@ export function ClaimVerificationView({
           <div className="space-y-3 pt-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                {result.sourceMode === 'Live Evidence Retrieval' ? (
-                  <Globe className="h-4 w-4 text-blue-400" aria-hidden="true" />
-                ) : (
-                  <Database className="h-4 w-4 text-violet-400" aria-hidden="true" />
-                )}
+                <Globe className="h-4 w-4 text-blue-400" aria-hidden="true" />
                 <h3 className="font-display text-sm font-semibold text-slate-100">
-                  {result.sourceMode === 'Live Evidence Retrieval'
-                    ? 'Retrieved Public Evidence Records'
-                    : 'Sample Evidence Records'}
+                  Retrieved Public Evidence Records
                 </h3>
               </div>
-              <span
-                className={`font-mono text-xs tabular-nums ${
-                  result.sourceMode === 'Live Evidence Retrieval'
-                    ? 'text-blue-300'
-                    : 'text-violet-300'
-                }`}
-              >
-                {result.matchedEvidence.length}{' '}
-                {result.sourceMode === 'Live Evidence Retrieval' ? 'retrieved · LIVE' : 'matched · DEMO DATA'}
+              <span className="font-mono text-xs tabular-nums text-blue-300">
+                {result.matchedEvidence.length} retrieved
               </span>
             </div>
 
             {result.matchedEvidence.length === 0 ? (
               <div className="rounded-lg border border-slate-800 bg-[#0B1120] p-4 text-xs text-slate-400">
-                {result.sourceMode === 'Live Evidence Retrieval' ? (
-                  <>
-                    Live public retrieval returned no sufficient sources for this query. Under
-                    TrustLens rules, unavailable evidence always returns{' '}
-                    <span className="text-amber-300 font-medium">Inconclusive</span> with{' '}
-                    <span className="font-mono text-amber-300">Evidence Match: UNKNOWN</span> rather
-                    than fabricating citations.
-                  </>
-                ) : (
-                  <>
-                    No entries in the sample evidence dataset matched this query. Under TrustLens
-                    rules, unmatched claims always return{' '}
-                    <span className="text-amber-300 font-medium">Inconclusive</span> with{' '}
-                    <span className="font-mono text-amber-300">Evidence Match: UNKNOWN</span> rather
-                    than fabricating external citations.
-                  </>
-                )}
+                No retrieved evidence is available. The result remains Inconclusive rather than fabricating citations or a verdict.
               </div>
             ) : (
               <div className="space-y-3">
