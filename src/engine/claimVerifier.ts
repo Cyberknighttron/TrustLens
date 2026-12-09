@@ -314,18 +314,20 @@ function evaluateSubclaimAgainstDemo(
 
   if (disputing.length > 0) {
     verdict = 'Disputed';
-    evidenceMatch = 'CONFIRMED';
+    // A match against a fictional demo record is a rule-based dataset match,
+    // never a confirmation of a real-world fact, so it cannot be CONFIRMED.
+    evidenceMatch = 'INFERRED';
     const firstDispute = SAMPLE_EVIDENCE_DATASET.find((d) => d.id === disputing[0].evidence.id);
     explanation = `Disputed by ${disputing.map((d) => d.evidence.id).join(', ')} (DEMO DATA): ${
       firstDispute?.explanation ?? disputing[0].evidence.excerpt
-    }`;
+    } This is a match against fictional demo records only — it does not verify any real-world fact.`;
   } else if (supporting.length > 0) {
     verdict = 'Supported';
-    evidenceMatch = 'CONFIRMED';
+    evidenceMatch = 'INFERRED';
     const firstSupport = SAMPLE_EVIDENCE_DATASET.find((d) => d.id === supporting[0].evidence.id);
     explanation = `Supported by ${supporting.map((s) => s.evidence.id).join(', ')} (DEMO DATA): ${
       firstSupport?.explanation ?? supporting[0].evidence.excerpt
-    }`;
+    } This is a match against fictional demo records only — it does not verify any real-world fact.`;
   } else if (partial.length > 0) {
     verdict = 'Inconclusive';
     evidenceMatch = 'INFERRED';
@@ -394,7 +396,7 @@ export function analyzeClaimAgainstDemoDataset(
 
   if (disputedSubs.length > 0) {
     verdict = 'Disputed';
-    evidenceMatchStatus = 'CONFIRMED';
+    evidenceMatchStatus = 'INFERRED';
     explanation = `Overall verdict is Disputed: ${disputedSubs.length} of ${subclaims.length} subclaim(s) conflict with DEMO DATA sample evidence (${disputedSubs.map((s) => s.id).join(', ')})${
       supportedSubs.length > 0
         ? `, while ${supportedSubs.length} subclaim(s) (${supportedSubs.map((s) => s.id).join(', ')}) are supported`
@@ -403,14 +405,14 @@ export function analyzeClaimAgainstDemoDataset(
       inconclusiveSubs.length > 0
         ? ` and ${inconclusiveSubs.length} subclaim(s) remain Inconclusive`
         : ''
-    }.`;
+    }. These verdicts come from rule-based matches against fictional demo records and do not confirm or refute any real-world fact.`;
   } else if (subclaims.length > 0 && supportedSubs.length === subclaims.length) {
     verdict = 'Supported';
-    evidenceMatchStatus = 'CONFIRMED';
+    evidenceMatchStatus = 'INFERRED';
     explanation =
       subclaims.length === 1
         ? supportedSubs[0].explanation
-        : `All ${subclaims.length} extracted subclaims are directly supported by matching DEMO DATA sample evidence.`;
+        : `All ${subclaims.length} extracted subclaims matched supporting DEMO DATA sample evidence via rule-based topic matching. This is a dataset match against fictional records, not real-world fact verification.`;
   } else if (supportedSubs.length > 0 && inconclusiveSubs.length > 0) {
     verdict = 'Inconclusive';
     evidenceMatchStatus = 'INFERRED';
@@ -438,6 +440,7 @@ export function analyzeClaimAgainstDemoDataset(
     verdict,
     uncertainty: evidenceMatchStatus,
     evidenceMatchStatus,
+    provenance: 'demo',
     sourceMode: 'Built-in Demo Dataset',
     retrievalStatus:
       overrideRetrievalStatus ??
@@ -447,8 +450,8 @@ export function analyzeClaimAgainstDemoDataset(
     explanation,
     verificationBoundary:
       inputType === 'url'
-        ? 'Demo Dataset Mode: Checked entered URL against the built-in DEMO DATA sample evidence dataset. TrustLens does not crawl live website pages.'
-        : 'Built-in Demo Dataset Mode: Statements are decomposed and checked against built-in DEMO DATA records rather than live web search.',
+        ? 'Demo Dataset Mode: Checked entered URL against the built-in DEMO DATA sample evidence dataset. TrustLens does not crawl live website pages. Dataset matches are rule-based and never confirm real-world facts.'
+        : 'Built-in Demo Dataset Mode: Statements are decomposed and checked against built-in DEMO DATA records rather than live web search. Dataset matches are rule-based and never confirm real-world facts.',
     subclaims,
     matchedEvidence,
     analyzedAt: new Date().toISOString(),
@@ -481,6 +484,7 @@ function evaluateSubclaimAgainstLiveItems(
       excerpt: item.summary,
       recordedDate: item.retrievedAt.slice(0, 10),
       isDemoData: false,
+      provenance: 'real_user',
       url: item.url,
     };
 
@@ -567,6 +571,17 @@ function evaluateSubclaimAgainstLiveItems(
   };
 }
 
+function analyzeWithDemoFallback(input: string, status: string): ClaimAnalysisResult {
+  const result = analyzeClaimAgainstDemoDataset(input, status);
+  return {
+    ...result,
+    provenance: 'demo',
+    sourceMode: 'Demo Fallback Dataset',
+    verificationBoundary:
+      'Live evidence retrieval was unavailable. This result uses only fictional DEMO DATA records and is not a real-world verification.',
+  };
+}
+
 export async function analyzeClaimWithLiveFallback(
   rawInput: string,
   mode: ClaimVerificationMode = 'auto'
@@ -596,19 +611,16 @@ export async function analyzeClaimWithLiveFallback(
     });
 
     if (!response.ok) {
-      return analyzeClaimAgainstDemoDataset(
+      return analyzeWithDemoFallback(
         trimmed,
-        `Live retrieval service returned HTTP ${response.status} — fell back to Built-in Demo Dataset`
+        `Live retrieval service returned HTTP ${response.status} — evaluated against fictional DEMO DATA`
       );
     }
 
     const data = (await response.json()) as LiveApiResponse;
 
     if (data.status === 'unavailable' || data.status === 'error') {
-      return analyzeClaimAgainstDemoDataset(
-        trimmed,
-        `${data.message} (Fallback: Built-in Demo Dataset)`
-      );
+      return analyzeWithDemoFallback(trimmed, `${data.message} (Evaluated against fictional DEMO DATA)`);
     }
 
     if (data.status === 'no_results' || !Array.isArray(data.items) || data.items.length === 0) {
@@ -619,6 +631,7 @@ export async function analyzeClaimWithLiveFallback(
         verdict: 'Inconclusive',
         uncertainty: 'UNKNOWN',
         evidenceMatchStatus: 'UNKNOWN',
+        provenance: 'real_user',
         sourceMode: 'Live Evidence Retrieval',
         retrievalStatus: data.message || 'No matching public evidence found',
         explanation:
@@ -703,6 +716,7 @@ export async function analyzeClaimWithLiveFallback(
       verdict,
       uncertainty: evidenceMatchStatus,
       evidenceMatchStatus,
+      provenance: 'real_user',
       sourceMode: 'Live Evidence Retrieval',
       retrievalStatus: data.message,
       explanation,
@@ -716,9 +730,9 @@ export async function analyzeClaimWithLiveFallback(
       isDemoMatch: false,
     };
   } catch {
-    return analyzeClaimAgainstDemoDataset(
+    return analyzeWithDemoFallback(
       trimmed,
-      'Live retrieval unavailable (offline or proxy unreachable) — fell back to Built-in Demo Dataset'
+      'Live retrieval unavailable (offline or proxy unreachable) — evaluated against fictional DEMO DATA'
     );
   }
 }

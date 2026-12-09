@@ -1,3 +1,4 @@
+import { useTheme } from '../context/ThemeContext';
 import {
   BookOpen,
   FileCheck2,
@@ -6,6 +7,8 @@ import {
   LayoutDashboard,
   ShieldCheck,
   Shield,
+  Sun,
+  Moon,
   X,
 } from 'lucide-react';
 
@@ -36,7 +39,7 @@ const NAV_ITEMS: Array<{
   { id: 'privacy', label: 'Privacy Assessment', icon: ShieldCheck },
   { id: 'whatif', label: 'What-If Analysis', icon: GitBranch },
   { id: 'report', label: 'Unified Report', icon: FileText },
-  { id: 'methodology', label: 'Methodology & Demo', icon: BookOpen },
+  { id: 'methodology', label: 'Methodology', icon: BookOpen },
 ];
 
 export function Sidebar({
@@ -47,15 +50,17 @@ export function Sidebar({
   hasClaimResult,
   hasPrivacyResult,
 }: SidebarProps) {
+  const { theme, toggleTheme } = useTheme();
+
   const navContent = (
-    <div className="flex h-full flex-col justify-between bg-[#0F172A] border-r border-slate-800/90 px-4 py-5">
+    <div className="flex h-full flex-col justify-between bg-rail border-r border-strong px-4 py-5">
       <div>
-        <div className="flex items-center justify-between px-2 pb-6 border-b border-slate-800/80">
+        <div className="flex items-center justify-between px-2 pb-6 border-b border-strong">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-blue-500/20 to-violet-500/20 border border-blue-500/30 text-blue-400">
               <Shield className="h-4 w-4" aria-hidden="true" />
             </div>
-            <span className="font-display text-base font-bold tracking-tight text-slate-100 whitespace-nowrap">
+            <span className="font-display text-base font-bold tracking-tight text-ink whitespace-nowrap">
               TrustLens
             </span>
           </div>
@@ -63,7 +68,7 @@ export function Sidebar({
             type="button"
             onClick={onCloseMobile}
             aria-label="Close navigation menu"
-            className="lg:hidden rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 transition-colors"
+            className="lg:hidden rounded-md p-1.5 text-muted hover:bg-elevated hover:text-ink transition-colors"
           >
             <X className="h-5 w-5" />
           </button>
@@ -88,12 +93,12 @@ export function Sidebar({
                 className={`w-full flex items-center justify-between gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
                   active
                     ? 'bg-blue-500/15 text-blue-200 border border-blue-500/30'
-                    : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100 border border-transparent'
+                    : 'text-muted hover:bg-elevated/60 hover:text-ink border border-transparent'
                 }`}
               >
                 <span className="flex items-center gap-2.5 truncate">
                   <Icon
-                    className={`h-4 w-4 shrink-0 ${active ? 'text-blue-400' : 'text-slate-500'}`}
+                    className={`h-4 w-4 shrink-0 ${active ? 'text-blue-400' : 'text-dim'}`}
                     aria-hidden="true"
                   />
                   <span className="truncate whitespace-nowrap">{item.label}</span>
@@ -107,11 +112,21 @@ export function Sidebar({
         </nav>
       </div>
 
-      <div className="border-t border-slate-800/80 pt-4 px-2 space-y-2">
-        <p className="text-xs font-medium text-slate-300">Local Prototype Mode</p>
-        <p className="text-xs leading-relaxed text-slate-400">
+      <div className="border-t border-strong pt-4 px-2 space-y-3">
+        <p className="text-xs font-medium text-muted">Local Prototype Mode</p>
+        <p className="text-xs leading-relaxed text-dim">
           Rule-based evaluation runs strictly in your browser. No external APIs or personal data storage.
         </p>
+
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          className="w-full flex items-center justify-center gap-2 rounded-lg border border-strong bg-recessed px-3 py-2 text-xs font-medium text-muted hover:bg-elevated hover:text-ink transition-colors"
+        >
+          {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
+        </button>
       </div>
     </div>
   );

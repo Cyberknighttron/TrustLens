@@ -4,7 +4,13 @@ export type ClaimVerdict = 'Supported' | 'Disputed' | 'Inconclusive';
 
 export type EvidenceRelevance = 'Supports' | 'Disputes' | 'Partially Relevant' | 'Unrelated';
 
-export type EvidenceSourceMode = 'Live Evidence Retrieval' | 'Built-in Demo Dataset';
+export type DataProvenance = 'real_user' | 'demo' | 'benchmark';
+
+export type EvidenceSourceMode =
+  | 'Live Evidence Retrieval'
+  | 'Live Evidence Retrieval Unavailable'
+  | 'Built-in Demo Dataset'
+  | 'Demo Fallback Dataset';
 
 export type ClaimVerificationMode = 'auto' | 'demo_only';
 
@@ -37,6 +43,7 @@ export interface EvidenceRecord {
   excerpt: string;
   recordedDate: string;
   isDemoData: boolean;
+  provenance: DataProvenance;
   url?: string;
 }
 
@@ -48,6 +55,7 @@ export interface SampleEvidenceItem extends EvidenceRecord {
   stance: 'Supports' | 'Disputes';
   explanation: string;
   isDemoData: true;
+  provenance: 'demo';
 }
 
 export interface SubclaimEvidenceMatch {
@@ -72,6 +80,7 @@ export interface ClaimAnalysisResult {
   verdict: ClaimVerdict;
   uncertainty: UncertaintyLabel;
   evidenceMatchStatus: UncertaintyLabel;
+  provenance: DataProvenance;
   sourceMode: EvidenceSourceMode;
   retrievalStatus: string;
   explanation: string;
@@ -108,6 +117,7 @@ export interface PrivacyFinding {
 
 export interface PrivacyAnalysisResult {
   id: string;
+  provenance: DataProvenance;
   rawCharCount: number;
   redactionTriggered: boolean;
   redactionNotice: string | null;
@@ -145,6 +155,7 @@ export interface UnifiedTrustLensReport {
   id: string;
   title: string;
   generatedAt: string;
+  provenance: DataProvenance;
   isDemoScenario: boolean;
   claimAnalysis: ClaimAnalysisResult | null;
   privacyAnalysis: PrivacyAnalysisResult | null;
@@ -159,9 +170,67 @@ export interface AnalysisHistoryRecord {
   id: string;
   title: string;
   createdAt: string;
+  provenance: DataProvenance;
   claimVerdict: ClaimVerdict | 'Not Run';
   privacyLevel: SensitivityLevel | 'Not Run';
   detectedCategoryCount: number;
   isDemo: boolean;
   report: UnifiedTrustLensReport;
+}
+
+export function inferLegacyProvenance(record: Partial<AnalysisHistoryRecord>): DataProvenance {
+  if (record.provenance) return record.provenance;
+  if (record.isDemo === true || record.report?.isDemoScenario) return 'demo';
+  const claim = record.report?.claimAnalysis;
+  if (claim?.provenance) return claim.provenance;
+  if (claim?.sourceMode === 'Built-in Demo Dataset' || claim?.sourceMode === 'Demo Fallback Dataset') return 'demo';
+  const legacyText = `${record.title ?? ''} ${claim?.input ?? ''}`;
+  if (legacyText.includes('DEMO DATA') || /demo-[a-z0-9-]+\.example/i.test(legacyText)) return 'demo';
+  return 'real_user';
+}
+
+export function provenanceForClaimSource(sourceMode: EvidenceSourceMode): DataProvenance {
+  return sourceMode === 'Built-in Demo Dataset' || sourceMode === 'Demo Fallback Dataset' ? 'demo' : 'real_user';
+}
+
+export function withEvidenceProvenance<T extends EvidenceRecord>(evidence: T): T {
+  return {
+    ...evidence,
+    provenance: evidence.provenance ?? (evidence.isDemoData ? 'demo' : 'real_user'),
+  };
+}
+
+export function withClaimProvenance<T extends ClaimAnalysisResult>(result: T): T {
+  return {
+    ...result,
+    provenance: result.provenance ?? provenanceForClaimSource(result.sourceMode),
+    matchedEvidence: result.matchedEvidence.map((match) => ({
+      ...match,
+      evidence: withEvidenceProvenance(match.evidence),
+    })),
+    subclaims: result.subclaims.map((subclaim) => ({
+      ...subclaim,
+      evidenceMatches: subclaim.evidenceMatches.map((match) => ({
+        ...match,
+        evidence: withEvidenceProvenance(match.evidence),
+      })),
+    })),
+  };
+}
+
+export function withRecordProvenance<T extends AnalysisHistoryRecord>(record: T): T {
+  const provenance = inferLegacyProvenance(record);
+  return {
+    ...record,
+    provenance,
+    isDemo: provenance === 'demo',
+    report: {
+      ...record.report,
+      provenance: record.report.provenance ?? provenance,
+      isDemoScenario: provenance === 'demo' || record.report.isDemoScenario,
+      claimAnalysis: record.report.claimAnalysis
+        ? withClaimProvenance(record.report.claimAnalysis)
+        : null,
+    },
+  };
 }

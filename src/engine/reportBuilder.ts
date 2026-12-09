@@ -1,6 +1,7 @@
 import {
   ClaimAnalysisResult,
   PrivacyAnalysisResult,
+  DataProvenance,
   ReportFindingItem,
   UnifiedTrustLensReport,
   WhatIfScenarioOutcome,
@@ -11,11 +12,13 @@ let reportSequence = 0;
 export function buildUnifiedReport(params: {
   title: string;
   isDemoScenario: boolean;
+  provenance?: DataProvenance;
   claimAnalysis: ClaimAnalysisResult | null;
   privacyAnalysis: PrivacyAnalysisResult | null;
   whatIfOutcomes: WhatIfScenarioOutcome[];
 }): UnifiedTrustLensReport {
   const { title, isDemoScenario, claimAnalysis, privacyAnalysis, whatIfOutcomes } = params;
+  const provenance = params.provenance ?? (isDemoScenario || claimAnalysis?.provenance === 'demo' ? 'demo' : 'real_user');
 
   const confirmedFindings: ReportFindingItem[] = [];
   const inferredFindings: ReportFindingItem[] = [];
@@ -157,7 +160,8 @@ export function buildUnifiedReport(params: {
     id: `RPT-${Date.now().toString(36).toUpperCase()}-${(++reportSequence).toString(36).toUpperCase()}`,
     title,
     generatedAt: new Date().toISOString(),
-    isDemoScenario,
+    provenance,
+    isDemoScenario: provenance === 'demo' || isDemoScenario,
     claimAnalysis,
     privacyAnalysis,
     whatIfOutcomes,

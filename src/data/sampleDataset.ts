@@ -3,9 +3,9 @@ import { DataCategoryId, SampleEvidenceItem } from '../types/trustlens';
 export const UNCERTAINTY_DEFINITIONS = {
   CONFIRMED: {
     label: 'CONFIRMED',
-    shortDesc: 'Directly supported by visible information or evidence.',
+    shortDesc: 'Directly supported by visible information or live-retrieved evidence.',
     detail:
-      'Used when user-submitted text explicitly names a data field or when an evidence match is directly confirmed by a record in the sample evidence dataset. In Claim Verification, CONFIRMED refers to the evidence match status (even when the claim itself is Disputed).',
+      'Used when user-submitted text explicitly names a data field, or when live-retrieved public evidence directly addresses the input. CONFIRMED is never assigned to demo dataset matches: a hit against a fictional DEMO DATA record is a rule-based dataset match (INFERRED), not a confirmation of any real-world fact.',
   },
   INFERRED: {
     label: 'INFERRED',
@@ -75,6 +75,7 @@ export const SAMPLE_EVIDENCE_DATASET: SampleEvidenceItem[] = [
     explanation:
       'The fictional registry record confirms that MeritBridge applications list a $0 application fee.',
     isDemoData: true,
+    provenance: 'demo',
     recordedDate: '2026-10-12',
   },
   {
@@ -154,6 +155,7 @@ export const SAMPLE_EVIDENCE_DATASET: SampleEvidenceItem[] = [
     explanation:
       'Claims promising guaranteed disbursement, immediate document deletion without retention disclosure, or zero third-party data sharing conflict with the sample review record.',
     isDemoData: true,
+    provenance: 'demo',
     recordedDate: '2026-10-28',
   },
   {
@@ -193,6 +195,7 @@ export const SAMPLE_EVIDENCE_DATASET: SampleEvidenceItem[] = [
     explanation:
       'Matches the fictional municipal directory entry confirming fee-free eligibility for first-year engineering students.',
     isDemoData: true,
+    provenance: 'demo',
     recordedDate: '2026-09-19',
   },
   {
@@ -231,6 +234,7 @@ export const SAMPLE_EVIDENCE_DATASET: SampleEvidenceItem[] = [
     explanation:
       'Conflicts with sample advisory guidance warning against upfront processing deposits.',
     isDemoData: true,
+    provenance: 'demo',
     recordedDate: '2026-11-02',
   },
 ];
