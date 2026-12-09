@@ -7,7 +7,7 @@ import {
   RotateCcw,
   ShieldCheck,
 } from 'lucide-react';
-import { PRIVACY_FORM_PRESETS } from '../data/sampleDataset';
+import { DocumentTextInput } from './DocumentTextInput';
 import { PrivacyAnalysisResult } from '../types/trustlens';
 import { SensitivityIndicator, UncertaintyTag } from './UncertaintyTag';
 
@@ -58,16 +58,6 @@ export function PrivacyAssessmentView({
     setIsLoading(false);
   };
 
-  const handlePreset = async (text: string) => {
-    setValidationError(null);
-    onChangeInput(text);
-    setIsLoading(true);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    await onAnalyzePrivacy(text);
-    setIsModified(false);
-    setIsLoading(false);
-  };
-
   return (
     <div className="space-y-6">
       {/* Input Card */}
@@ -82,30 +72,18 @@ export function PrivacyAssessmentView({
               data categories and evaluate exposure using transparent scoring rules.
             </p>
           </div>
-          <div className="flex items-center gap-1.5 text-xs text-emerald-300 font-medium shrink-0">
+          <div className="flex items-center gap-1.5 text-xs text-blue-200 font-medium shrink-0">
             <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>No personal values stored</span>
+            <span>Analyzed locally · input held for this session</span>
           </div>
         </div>
 
-        {/* Presets */}
+        <p className="mt-4 rounded-lg border border-blue-500/25 bg-blue-500/5 px-3.5 py-3 text-xs leading-relaxed text-slate-300">
+          Privacy policy and form text is analyzed locally and is not sent through the evidence retrieval API. Uploaded PDFs and images are processed in this browser; extracted text remains in the session input buffer. Derived analysis results and reports may be saved in browser localStorage, which TrustLens does not encrypt. Automated results are heuristic and do not establish legal compliance. Avoid confidential information unless you understand this handling.
+        </p>
+
         <div className="mt-5">
-          <p className="text-xs font-medium text-slate-400 mb-2">
-            Load sample form or notice text (DEMO DATA):
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {PRIVACY_FORM_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                disabled={isLoading}
-                onClick={() => handlePreset(preset.text)}
-                className="inline-flex items-center rounded-lg border border-slate-700/90 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-violet-500/50 hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap"
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
+          <DocumentTextInput purpose="privacy" onExtractedText={onChangeInput} />
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">

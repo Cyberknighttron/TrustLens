@@ -153,12 +153,80 @@ describe('unified report generation', () => {
     expect(report.inferredFindings[0].statement).toContain('DEMO DATA');
   });
 
+  it('labels failed retrieval as unavailable rather than demo evidence', () => {
+    const report = buildUnifiedReport({
+      ...baseParams,
+      claimAnalysis: makeClaim({
+        sourceMode: 'Live Evidence Retrieval Unavailable',
+        subclaims: [
+          {
+            id: 'SC-1',
+            text: 'claim',
+            verdict: 'Inconclusive',
+            evidenceMatch: 'UNKNOWN',
+            explanation: 'Retrieval unavailable.',
+            evidenceMatches: [],
+          },
+        ],
+      }),
+    });
+
+    expect(report.unknownFindings[0].statement).toContain('Retrieval Unavailable');
+    expect(report.unknownFindings[0].statement).not.toContain('DEMO DATA');
+  });
+
   it('falls back to the overall claim verdict when no subclaims exist', () => {
     const report = buildUnifiedReport({
       ...baseParams,
       claimAnalysis: makeClaim({ verdict: 'Disputed', evidenceMatchStatus: 'INFERRED' }),
     });
     expect(report.inferredFindings[0].statement).toContain('Disputed');
+  });
+
+  it('excludes raw claim and URL text from default reports and keeps derived assessment', () => {
+    const rawUrl = 'https://private.example/account?id=secret';
+    const report = buildUnifiedReport({
+      ...baseParams,
+      title: `Report for ${rawUrl}`,
+      claimAnalysis: makeClaim({
+        input: rawUrl,
+        inputType: 'url',
+        verdict: 'Inconclusive',
+        subclaims: [{
+          id: 'SC-1', text: rawUrl, verdict: 'Inconclusive', evidenceMatch: 'UNKNOWN',
+          explanation: `Retrieved context echoed ${rawUrl}`, evidenceMatches: [],
+        }],
+        matchedEvidence: [{
+          evidence: {
+            id: 'LIVE-1', title: 'Public evidence', sourceLabel: 'Example provider',
+            excerpt: `Third-party excerpt echoed ${rawUrl}`, recordedDate: '2024-01-01',
+            isDemoData: false, provenance: 'real_user', url: 'https://public.example/evidence',
+          },
+          relevance: 'Partially Relevant', matchReason: 'Keyword overlap private account secret',
+        }],
+      }),
+    });
+
+    expect(JSON.stringify(report)).not.toContain(rawUrl);
+    expect(report.title).toBe('TrustLens Claim Assessment');
+    expect(report.claimAnalysis?.input).toBe('');
+    expect(report.claimAnalysis?.verdict).toBe('Inconclusive');
+    expect(report.claimAnalysis?.subclaims[0].text).toContain('original text not retained');
+    expect(report.claimAnalysis?.matchedEvidence[0].evidence.url).toBe('https://public.example/evidence');
+    expect(report.claimAnalysis?.matchedEvidence[0].matchReason).not.toContain('private account secret');
+  });
+
+  it('retains original claim text only when explicit report consent is passed', () => {
+    const claim = makeClaim({ input: 'This is my original claim text' });
+    const defaultReport = buildUnifiedReport({ ...baseParams, claimAnalysis: claim });
+    const retainedReport = buildUnifiedReport({
+      ...baseParams,
+      claimAnalysis: claim,
+      includeOriginalClaimText: true,
+    });
+
+    expect(defaultReport.claimAnalysis?.input).toBe('');
+    expect(retainedReport.claimAnalysis?.input).toBe(claim.input);
   });
 
   it('buckets detected privacy categories and adds the aggregate-risk finding', () => {
@@ -170,6 +238,19 @@ describe('unified report generation', () => {
     expect(confirmedPrivacy.some((f) => f.statement.includes('Email'))).toBe(true);
     expect(report.inferredFindings.some((f) => f.statement.includes('Aggregate privacy risk'))).toBe(true);
     expect(report.unknownFindings.some((f) => f.statement.includes('retention'))).toBe(true);
+  });
+
+  it('includes explicit retention-risk analysis in the report without a legal conclusion', () => {
+    const privacy = makePrivacy({
+      findings: [{
+        id: 'PF-INF-RET',
+        statement: 'The text states that information is retained indefinitely; this is not a legal compliance determination.',
+        uncertainty: 'INFERRED',
+        rationale: 'Explicit retention language limits practical reversibility.',
+      }],
+    });
+    const report = buildUnifiedReport({ ...baseParams, privacyAnalysis: privacy });
+    expect(report.inferredFindings.some((finding) => finding.statement.includes('retained indefinitely'))).toBe(true);
   });
 
   it('buckets scenario findings by their uncertainty label', () => {

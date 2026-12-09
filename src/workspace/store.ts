@@ -5,12 +5,10 @@ import type {
   PrivacyAnalysisResult,
 } from '../types/trustlens';
 import {
-  inferLegacyProvenance,
   withClaimProvenance,
   withRecordProvenance,
 } from '../types/trustlens';
-
-export type AppMode = 'real' | 'demo';
+import { persistedClaimResult } from './claimRetention';
 
 export interface WorkspaceState {
   claimInput: string;
@@ -21,6 +19,7 @@ export interface WorkspaceState {
   hasDeletionDisclosed: boolean;
   history: AnalysisHistoryRecord[];
   preservedHistoryEntries?: unknown[];
+  preservedFields?: Record<string, unknown>;
 }
 
 export const REAL_WORKSPACE_KEY = 'trustlens_prototype_state_v4';
@@ -39,29 +38,6 @@ export function emptyWorkspace(): WorkspaceState {
   };
 }
 
-export function isDemoContentText(text: string | undefined | null): boolean {
-  if (!text) return false;
-  return text.includes('DEMO DATA') || /demo-[a-z0-9-]+\.example/i.test(text);
-}
-
-export function isDemoRecord(record: AnalysisHistoryRecord): boolean {
-  return inferLegacyProvenance(record) === 'demo';
-}
-
-export function splitLegacyHistory(records: AnalysisHistoryRecord[]): {
-  real: AnalysisHistoryRecord[];
-  demo: AnalysisHistoryRecord[];
-} {
-  const real: AnalysisHistoryRecord[] = [];
-  const demo: AnalysisHistoryRecord[] = [];
-  records.forEach((record) => {
-    if (!record || typeof record !== 'object' || !record.id || !record.report) return;
-    const normalized = withRecordProvenance(record);
-    (normalized.provenance === 'demo' ? demo : real).push(normalized);
-  });
-  return { real, demo };
-}
-
 function isValidHistoryRecord(item: unknown): item is AnalysisHistoryRecord {
   return Boolean(
     item &&
@@ -75,39 +51,69 @@ function isValidHistoryRecord(item: unknown): item is AnalysisHistoryRecord {
 
 export function parseWorkspace(raw: string | null): WorkspaceState | null {
   if (!raw) return null;
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     return null;
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+
   const obj = parsed as Record<string, unknown>;
   const storedHistory = Array.isArray(obj.history) ? obj.history : [];
-  const history = storedHistory.filter(isValidHistoryRecord).map((record) => withRecordProvenance(record));
-  const preservedHistoryEntries = storedHistory.filter((record) => !isValidHistoryRecord(record));
-  const claimResult = obj.claimResult && typeof obj.claimResult === 'object'
-    ? withClaimProvenance(obj.claimResult as ClaimAnalysisResult)
-    : null;
+  const history = storedHistory
+    .filter(isValidHistoryRecord)
+    .map((record) => withRecordProvenance(record));
+  const preservedHistoryEntries = storedHistory.filter(
+    (record) => !isValidHistoryRecord(record)
+  );
+
+  const knownFields = new Set([
+    'claimInput',
+    'privacyInput',
+    'claimResult',
+    'privacyResult',
+    'selectedCategories',
+    'hasDeletionDisclosed',
+    'history',
+    'preservedHistoryEntries',
+  ]);
+  const preservedFields = Object.fromEntries(
+    Object.entries(obj).filter(([key]) => !knownFields.has(key))
+  );
+
+  const claimResult =
+    obj.claimResult && typeof obj.claimResult === 'object'
+      ? withClaimProvenance(obj.claimResult as ClaimAnalysisResult)
+      : null;
+
   return {
     claimInput: typeof obj.claimInput === 'string' ? obj.claimInput : '',
     privacyInput: typeof obj.privacyInput === 'string' ? obj.privacyInput : '',
     claimResult,
-    privacyResult: obj.privacyResult && typeof obj.privacyResult === 'object'
-      ? obj.privacyResult as PrivacyAnalysisResult
-      : null,
+    privacyResult:
+      obj.privacyResult && typeof obj.privacyResult === 'object'
+        ? (obj.privacyResult as PrivacyAnalysisResult)
+        : null,
     selectedCategories: Array.isArray(obj.selectedCategories)
       ? (obj.selectedCategories as DataCategoryId[])
       : [],
     hasDeletionDisclosed: obj.hasDeletionDisclosed === true,
     history,
     preservedHistoryEntries,
+    ...(Object.keys(preservedFields).length > 0 ? { preservedFields } : {}),
   };
 }
 
 export interface MinimalStorage {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  length?: number;
+  key?(index: number): string | null;
 }
 
 function defaultStorage(): MinimalStorage | undefined {
@@ -115,6 +121,7 @@ function defaultStorage(): MinimalStorage | undefined {
     typeof globalThis !== 'undefined'
       ? (globalThis as { localStorage?: MinimalStorage }).localStorage
       : undefined;
+
   return candidate ?? undefined;
 }
 
@@ -124,94 +131,83 @@ export function loadWorkspace(key: string, storage?: MinimalStorage): WorkspaceS
   return parseWorkspace(store.getItem(key)) ?? emptyWorkspace();
 }
 
+export function loadWorkspaceIncludingLegacyHistory(
+  storage?: MinimalStorage
+): WorkspaceState {
+  const store = storage ?? defaultStorage();
+  if (!store) return emptyWorkspace();
+
+  const workspace = loadWorkspace(REAL_WORKSPACE_KEY, store);
+  const legacyDemoWorkspace = loadWorkspace(DEMO_WORKSPACE_KEY, store);
+  const existingRecords = new Set(
+    workspace.history.map((record) => JSON.stringify(record))
+  );
+  const legacyHistory = legacyDemoWorkspace.history.filter((record) => {
+    const signature = JSON.stringify(record);
+    if (existingRecords.has(signature)) return false;
+    existingRecords.add(signature);
+    return true;
+  });
+
+  return {
+    ...workspace,
+    history: [...workspace.history, ...legacyHistory],
+    preservedHistoryEntries: [
+      ...(workspace.preservedHistoryEntries ?? []),
+      ...(legacyDemoWorkspace.preservedHistoryEntries ?? []),
+    ],
+  };
+}
+
 export function hasStoredWorkspace(key: string, storage?: MinimalStorage): boolean {
   const store = storage ?? defaultStorage();
   return Boolean(store && store.getItem(key));
 }
 
-export function saveWorkspace(key: string, state: WorkspaceState, storage?: MinimalStorage): void {
+export function saveWorkspace(
+  key: string,
+  state: WorkspaceState,
+  storage?: MinimalStorage
+): boolean {
   const store = storage ?? defaultStorage();
-  if (!store) return;
-  try {
-    store.setItem(key, JSON.stringify({
-      ...state,
-      history: [...state.history, ...(state.preservedHistoryEntries ?? [])],
-    }));
-  } catch {
-    // Quota or serialization failure: keep in-memory state intact.
+  if (!store) return false;
+
+  const existingRaw = store.getItem(key);
+  if (existingRaw !== null && parseWorkspace(existingRaw) === null) {
+    return false;
   }
-}
 
-function readWorkspaceObject(raw: string | null): Record<string, unknown> | null {
-  if (!raw) return null;
+  const claimResult = persistedClaimResult(state.claimResult);
+  const {
+    claimInput: _claimInput,
+    privacyInput: _privacyInput,
+    preservedFields,
+    ...persistedState
+  } = state;
+
   try {
-    const value: unknown = JSON.parse(raw);
-    return value && typeof value === 'object' && !Array.isArray(value)
-      ? value as Record<string, unknown>
-      : null;
-  } catch {
-    return null;
-  }
-}
-
-function classifyLegacyRecord(item: unknown): 'real' | 'demo' | 'unknown' {
-  if (!isValidHistoryRecord(item)) return 'unknown';
-  return inferLegacyProvenance(item) === 'demo' ? 'demo' : 'real';
-}
-
-export function migrateLegacyWorkspace(storage?: MinimalStorage): void {
-  const store = storage ?? defaultStorage();
-  if (!store) return;
-
-  const raw = store.getItem(REAL_WORKSPACE_KEY);
-  const legacy = readWorkspaceObject(raw);
-  if (!legacy || !Array.isArray(legacy.history)) return;
-
-  const existingDemoRaw = store.getItem(DEMO_WORKSPACE_KEY);
-  const existingDemo = existingDemoRaw ? readWorkspaceObject(existingDemoRaw) : null;
-  if (existingDemoRaw && !existingDemo) return;
-
-  const sourceHistory = legacy.history;
-  const destinationHistory = Array.isArray(existingDemo?.history) ? [...existingDemo.history] : [];
-  const remainingHistory: unknown[] = [];
-  let movedAny = false;
-
-  for (const item of sourceHistory) {
-    const kind = classifyLegacyRecord(item);
-    if (kind !== 'demo') {
-      remainingHistory.push(kind === 'real' ? withRecordProvenance(item) : item);
-      continue;
-    }
-
-    const normalized = withRecordProvenance(item as AnalysisHistoryRecord);
-    const sameRecordIndex = destinationHistory.findIndex(
-      (existing) => isValidHistoryRecord(existing) && existing.id === normalized.id
+    store.setItem(
+      key,
+      JSON.stringify({
+        ...preservedFields,
+        ...persistedState,
+        claimResult,
+        history: [
+          ...state.history,
+          ...(state.preservedHistoryEntries ?? []),
+        ],
+      })
     );
-    if (sameRecordIndex >= 0) {
-      if (JSON.stringify(destinationHistory[sameRecordIndex]) === JSON.stringify(normalized)) {
-        movedAny = true;
-      } else {
-        remainingHistory.push(item);
-      }
-      continue;
-    }
-    destinationHistory.push(normalized);
-    movedAny = true;
-  }
-
-  if (!movedAny) return;
-
-  try {
-    const nextDemo = { ...(existingDemo ?? emptyWorkspace()), history: destinationHistory };
-    store.setItem(DEMO_WORKSPACE_KEY, JSON.stringify(nextDemo));
-    store.setItem(REAL_WORKSPACE_KEY, JSON.stringify({ ...legacy, history: remainingHistory }));
+    return true;
   } catch {
-    // Retain source data; a later run safely retries the idempotent merge.
+    return false;
   }
 }
 
-export function metricRecords(history: AnalysisHistoryRecord[], mode: AppMode): AnalysisHistoryRecord[] {
+export function metricRecords(
+  history: AnalysisHistoryRecord[]
+): AnalysisHistoryRecord[] {
   return history
     .map((record) => withRecordProvenance(record))
-    .filter((record) => mode === 'demo' ? record.provenance === 'demo' : record.provenance === 'real_user');
+    .filter((record) => record.provenance === 'real_user');
 }

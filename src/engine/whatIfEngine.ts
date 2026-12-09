@@ -78,7 +78,7 @@ export function runWhatIfScenarios(input: ScenarioSimulationInput): WhatIfScenar
         ? ['Increased likelihood of unsolicited messages, spam, or targeted phishing using submitted contact channels.']
         : []),
       ...(isDisputedClaim
-        ? ['Claim verification returned Disputed against sample records, elevating the risk that stated guarantees or privacy commitments are inaccurate.']
+        ? ['Claim verification returned Disputed against its recorded evidence, elevating the risk that stated guarantees or privacy commitments are inaccurate.']
         : isInconclusiveClaim
           ? ['Claim verification is Inconclusive, meaning legitimacy and operator trustworthiness remain UNKNOWN.']
           : []),

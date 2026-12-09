@@ -27,7 +27,16 @@ const CATEGORY_RULES: CategoryRuleDefinition[] = [
     label: 'Name',
     sensitivity: 'Low',
     weight: 1,
-    explicitKeywords: ['full name', 'legal name', 'first name', 'last name', 'student name', 'applicant name', 'your name', 'name'],
+    explicitKeywords: [
+      'full name',
+      'legal name',
+      'first name',
+      'last name',
+      'student name',
+      'applicant name',
+      'your name',
+      'name',
+    ],
     inferredKeywords: ['signature', 'signed by', 'applicant identity'],
     potentialRisks: [
       'Enables personal identification when combined with contact or address fields.',
@@ -45,8 +54,19 @@ const CATEGORY_RULES: CategoryRuleDefinition[] = [
     label: 'Email',
     sensitivity: 'Moderate',
     weight: 2,
-    explicitKeywords: ['email', 'e-mail', 'email address', 'mail id', 'contact email', 'university email'],
-    inferredKeywords: ['electronic correspondence', 'inbox notification', 'unsubscribe'],
+    explicitKeywords: [
+      'email',
+      'e-mail',
+      'email address',
+      'mail id',
+      'contact email',
+      'university email',
+    ],
+    inferredKeywords: [
+      'electronic correspondence',
+      'inbox notification',
+      'unsubscribe',
+    ],
     potentialRisks: [
       'Exposure to spam, credential stuffing, or targeted phishing campaigns.',
       'Acts as a persistent cross-site identifier across third-party data brokers.',
@@ -63,8 +83,26 @@ const CATEGORY_RULES: CategoryRuleDefinition[] = [
     label: 'Phone number',
     sensitivity: 'Moderate',
     weight: 2,
-    explicitKeywords: ['phone', 'phone number', 'phone no', 'mobile', 'mobile number', 'mobile no', 'telephone', 'cell number', 'cell phone', 'cellphone', 'contact number', 'sms', 'whatsapp'],
-    inferredKeywords: ['two-factor call', 'callback number', 'text message verification'],
+    explicitKeywords: [
+      'phone',
+      'phone number',
+      'phone no',
+      'mobile',
+      'mobile number',
+      'mobile no',
+      'telephone',
+      'cell number',
+      'cell phone',
+      'cellphone',
+      'contact number',
+      'sms',
+      'whatsapp',
+    ],
+    inferredKeywords: [
+      'two-factor call',
+      'callback number',
+      'text message verification',
+    ],
     potentialRisks: [
       'Smishing (SMS phishing), unsolicited telemarketing, and SIM-swap targeting.',
       'Harder to rotate or replace compared to a disposable email address.',
@@ -81,8 +119,22 @@ const CATEGORY_RULES: CategoryRuleDefinition[] = [
     label: 'Address',
     sensitivity: 'High',
     weight: 3,
-    explicitKeywords: ['home address', 'street address', 'mailing address', 'residential address', 'physical address', 'postal code', 'zip code', 'city and state', 'address'],
-    inferredKeywords: ['proof of residence', 'utility bill', 'physical mail delivery'],
+    explicitKeywords: [
+      'home address',
+      'street address',
+      'mailing address',
+      'residential address',
+      'physical address',
+      'postal code',
+      'zip code',
+      'city and state',
+      'address',
+    ],
+    inferredKeywords: [
+      'proof of residence',
+      'utility bill',
+      'physical mail delivery',
+    ],
     potentialRisks: [
       'Physical location exposure, unwanted postal solicitation, or household profiling.',
       'Frequently used as a knowledge-based verification question by financial institutions.',
@@ -117,11 +169,17 @@ const CATEGORY_RULES: CategoryRuleDefinition[] = [
       'aadhaar',
       'pan card',
       'tax id',
+      'tax identification number',
+      'taxpayer identification number',
       'tin',
       'state id',
       'voter id',
     ],
-    inferredKeywords: ['official photo id', 'identity document upload', 'citizenship verification document'],
+    inferredKeywords: [
+      'official photo id',
+      'identity document upload',
+      'citizenship verification document',
+    ],
     potentialRisks: [
       'Severe identity theft, fraudulent account opening, and impersonation.',
       'Immutable identifier: unlike passwords, government ID numbers cannot be easily reset.',
@@ -158,7 +216,12 @@ const CATEGORY_RULES: CategoryRuleDefinition[] = [
       'account number',
       'upi',
     ],
-    inferredKeywords: ['direct deposit', 'payout method', 'stipend transfer details', 'billing details'],
+    inferredKeywords: [
+      'direct deposit',
+      'payout method',
+      'stipend transfer details',
+      'billing details',
+    ],
     potentialRisks: [
       'Unauthorized financial transactions, account drain, or fraudulent credit applications.',
       'Sensitive economic profiling if income or tax records are retained.',
@@ -188,7 +251,11 @@ const CATEGORY_RULES: CategoryRuleDefinition[] = [
       'campus proximity',
       'track location',
     ],
-    inferredKeywords: ['device telemetry', 'region tracking', 'nearby check-in'],
+    inferredKeywords: [
+      'device telemetry',
+      'region tracking',
+      'nearby check-in',
+    ],
     potentialRisks: [
       'Behavioral pattern tracking, routine inference, and movement profiling.',
       'Continuous location telemetry may persist across sessions or SDK partners.',
@@ -202,34 +269,118 @@ const CATEGORY_RULES: CategoryRuleDefinition[] = [
   },
 ];
 
-// Detects accidental entry of sensitive numbers (SSN, credit card, long digit sequences) without storing them
-function detectRawSensitiveValues(text: string): { triggered: boolean; notice: string | null } {
+function containsPhrase(text: string, phrase: string): boolean {
+  const escaped = phrase
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\s+/g, '\\s+');
+
+  return new RegExp(
+    `(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`,
+    'i'
+  ).test(text);
+}
+
+function detectRawSensitiveValues(
+  text: string
+): { triggered: boolean; notice: string | null } {
   const ssnPattern = /\b\d{3}-\d{2}-\d{4}\b/;
   const cardPattern = /\b(?:\d[ -]*?){13,16}\b/;
   const longIdPattern = /\b\d{9,12}\b/;
 
-  if (ssnPattern.test(text) || cardPattern.test(text) || longIdPattern.test(text)) {
+  if (
+    ssnPattern.test(text) ||
+    cardPattern.test(text) ||
+    longIdPattern.test(text)
+  ) {
     return {
       triggered: true,
       notice:
-        'Safety Guardrail: Numeric sequences resembling real IDs, phone numbers, or payment numbers were detected in your input. TrustLens does NOT store or transmit raw sensitive values—only field category keywords are analyzed. Avoid pasting real personal numbers.',
+        'Safety notice: A number resembling an ID, phone number, or payment number was detected. This check does not redact the text. The active input is held in app memory for this session; derived analysis results may be saved in browser localStorage. TrustLens does not encrypt browser localStorage data. Privacy analysis runs locally and is not sent through the evidence retrieval API. Avoid entering real personal numbers.',
     };
   }
 
   return { triggered: false, notice: null };
 }
 
-export function analyzePrivacyText(rawText: string, provenance: DataProvenance = 'real_user'): PrivacyAnalysisResult {
+function hasRetentionDisclosure(text: string): boolean {
+  return /\b(retention|retain|retained|retaining|delete|deletion|erase|erasure|storage period|kept for|keep for)\b/i.test(
+    text
+  );
+}
+
+function hasSharingDisclosure(text: string): boolean {
+  const recipients =
+    '(?:third[- ]part(?:y|ies)|partners|affiliates|data brokers|advertisers|service providers)';
+
+  const activities =
+    '(?:share|sharing|shared|sell|sells|selling|sold|disclose|discloses|disclosing|disclosed|transfer|transfers|transferring|transferred|provide|provides|providing|provided)';
+
+  const pattern = new RegExp(
+    `(?:\\b${activities}\\b[^.!?]{0,150}\\b${recipients}\\b|\\b${recipients}\\b[^.!?]{0,150}\\b${activities}\\b)`,
+    'i'
+  );
+
+  return pattern.test(text);
+}
+
+function hasConsentWithdrawalDisclosure(text: string): boolean {
+  return /\b(revoke|withdraw consent|opt out|opt-out|unsubscribe|erasure|delete my data|request deletion|data deletion request)\b/i.test(
+    text
+  );
+}
+
+function hasSecurityDisclosure(text: string): boolean {
+  return /\b(encrypt|encrypted|encryption|tls|https|safeguard|security measure|security measures|access control|data protection measure)\b/i.test(
+    text
+  );
+}
+
+function detectRetentionRisks(text: string): string[] {
+  const statements: string[] = [];
+
+  const indefiniteRetention =
+    /\b(?:retain|retains|retained|retaining|retention|keep|keeps|kept|keeping|store|stores|stored|storing|storage)\b[^.!?]{0,120}\b(?:indefinitely|permanently|forever|without (?:a|any) (?:time )?limit)\b/i;
+
+  const indefiniteDurationFirst =
+    /\b(?:indefinitely|permanently|forever|without (?:a|any) (?:time )?limit)\b[^.!?]{0,100}\b(?:retain|retention|keep|store|storage)\b/i;
+
+  const weakDeletion =
+    /\b(?:deletion|delete|erasure|erase)\b[^.!?]{0,100}\b(?:not guaranteed|cannot be guaranteed|no guarantee|not assured|may not be possible|not always possible)\b/i;
+
+  const weakDeletionReverse =
+    /\b(?:not guaranteed|cannot be guaranteed|no guarantee|not assured)\b[^.!?]{0,100}\b(?:deletion|delete|erasure|erase)\b/i;
+
+  if (
+    indefiniteRetention.test(text) ||
+    indefiniteDurationFirst.test(text)
+  ) {
+    statements.push(
+      'the text states that information may be retained indefinitely'
+    );
+  }
+
+  if (weakDeletion.test(text) || weakDeletionReverse.test(text)) {
+    statements.push(
+      'the text indicates that deletion is not guaranteed'
+    );
+  }
+
+  return statements;
+}
+
+export function analyzePrivacyText(
+  rawText: string,
+  provenance: Exclude<DataProvenance, 'demo'> = 'real_user'
+): PrivacyAnalysisResult {
   const trimmed = rawText.trim();
   const lower = trimmed.toLowerCase();
   const redactionCheck = detectRawSensitiveValues(trimmed);
 
-  // Strip non-physical address phrases before checking standalone "address"
   const lowerWithoutTechnicalAddresses = lower.replace(
     /\b(email|e-mail|ip|mac|web|url|wallet|btc|eth)\s+address\b/g,
     ' '
   );
-  // Strip non-personal name phrases before checking standalone "name"
+
   const lowerWithoutNonPersonalNames = lower.replace(
     /\b(domain|company|organization|organisation|file|folder|brand|product|project|portal|website|program|scholarship)\s+name\b/g,
     ' '
@@ -239,20 +390,22 @@ export function analyzePrivacyText(rawText: string, provenance: DataProvenance =
   const undetectedCategories: DetectedCategoryItem[] = [];
 
   for (const rule of CATEGORY_RULES) {
-    const explicitHits = rule.explicitKeywords.filter((kw) => {
-      if (kw === 'name') {
-        return /\bname\b/.test(lowerWithoutNonPersonalNames);
+    const explicitHits = rule.explicitKeywords.filter((keyword) => {
+      if (keyword === 'name') {
+        return containsPhrase(lowerWithoutNonPersonalNames, keyword);
       }
-      if (kw === 'address') {
-        return /\baddress\b/.test(lowerWithoutTechnicalAddresses);
+
+      if (keyword === 'address') {
+        return containsPhrase(lowerWithoutTechnicalAddresses, keyword);
       }
-      if (kw === 'location') {
-        return /\blocation\b/.test(lower);
-      }
-      return lower.includes(kw);
+
+      return containsPhrase(lower, keyword);
     });
 
-    const inferredHits = rule.inferredKeywords.filter((kw) => lower.includes(kw));
+    const inferredHits = rule.inferredKeywords.filter((keyword) =>
+      containsPhrase(lower, keyword)
+    );
+
     const detected = explicitHits.length > 0 || inferredHits.length > 0;
 
     const item: DetectedCategoryItem = {
@@ -261,8 +414,14 @@ export function analyzePrivacyText(rawText: string, provenance: DataProvenance =
       detected,
       sensitivity: rule.sensitivity,
       weight: rule.weight,
-      uncertainty: explicitHits.length > 0 ? 'CONFIRMED' : inferredHits.length > 0 ? 'INFERRED' : 'UNKNOWN',
-      matchedIndicators: explicitHits.length > 0 ? explicitHits : inferredHits,
+      uncertainty:
+        explicitHits.length > 0
+          ? 'CONFIRMED'
+          : inferredHits.length > 0
+            ? 'INFERRED'
+            : 'UNKNOWN',
+      matchedIndicators:
+        explicitHits.length > 0 ? explicitHits : inferredHits,
       potentialRisks: rule.potentialRisks,
       whyRisky: rule.whyRisky,
       precautions: rule.precautions,
@@ -275,58 +434,103 @@ export function analyzePrivacyText(rawText: string, provenance: DataProvenance =
     }
   }
 
-  const rawScore = detectedCategories.reduce((sum, item) => sum + item.weight, 0);
-  const maxPossibleScore = CATEGORY_RULES.reduce((sum, rule) => sum + rule.weight, 0);
+  const rawScore = detectedCategories.reduce(
+    (sum, item) => sum + item.weight,
+    0
+  );
 
-  // Rule-based overall sensitivity calculation
-  const hasCritical = detectedCategories.some((c) => c.sensitivity === 'Critical');
-  const hasHigh = detectedCategories.some((c) => c.sensitivity === 'High');
-  const hasModerate = detectedCategories.some((c) => c.sensitivity === 'Moderate');
+  const maxPossibleScore = CATEGORY_RULES.reduce(
+    (sum, rule) => sum + rule.weight,
+    0
+  );
+
+  const hasCritical = detectedCategories.some(
+    (category) => category.sensitivity === 'Critical'
+  );
+
+  const hasHigh = detectedCategories.some(
+    (category) => category.sensitivity === 'High'
+  );
+
+  const hasModerate = detectedCategories.some(
+    (category) => category.sensitivity === 'Moderate'
+  );
 
   let overallSensitivity: SensitivityLevel = 'Low';
+
   if (
     (hasCritical && detectedCategories.length >= 3) ||
-    (detectedCategories.some((c) => c.categoryId === 'government_id') &&
-      detectedCategories.some((c) => c.categoryId === 'financial'))
+    (detectedCategories.some(
+      (category) => category.categoryId === 'government_id'
+    ) &&
+      detectedCategories.some(
+        (category) => category.categoryId === 'financial'
+      ))
   ) {
     overallSensitivity = 'Critical';
   } else if (hasCritical || hasHigh || rawScore >= 7) {
     overallSensitivity = 'High';
   } else if (hasModerate || rawScore >= 3) {
     overallSensitivity = 'Moderate';
-  } else {
-    overallSensitivity = 'Low';
   }
 
-  // Check for standard privacy notice disclosures
   const missingDisclosures: string[] = [];
-  if (!/(retention|retain|delete|deletion|storage period|kept for)/i.test(lower) || /not specified/i.test(lower)) {
-    missingDisclosures.push('Data retention duration and deletion schedule');
+
+  if (!hasRetentionDisclosure(lower)) {
+    missingDisclosures.push(
+      'Data retention duration and deletion schedule'
+    );
   }
-  if (!/(third-party|third party|partners|sell|shared with)/i.test(lower) || /not specified/i.test(lower)) {
-    missingDisclosures.push('Third-party sharing and partner transfer scope');
+
+  if (!hasSharingDisclosure(lower)) {
+    missingDisclosures.push(
+      'Third-party sharing and partner transfer scope'
+    );
   }
-  if (!/(revoke|withdraw consent|opt out|opt-out|unsubscribe|erasure)/i.test(lower)) {
-    missingDisclosures.push('Consent withdrawal and data erasure procedure');
+
+  if (!hasConsentWithdrawalDisclosure(lower)) {
+    missingDisclosures.push(
+      'Consent withdrawal and data erasure procedure'
+    );
   }
-  if (!/(encrypt|tls|https|safeguard|security measure)/i.test(lower)) {
-    missingDisclosures.push('Technical storage and transmission safeguards');
+
+  if (!hasSecurityDisclosure(lower)) {
+    missingDisclosures.push(
+      'Technical storage and transmission safeguards'
+    );
   }
+
+  const retentionRiskStatements = detectRetentionRisks(lower);
 
   const findings: PrivacyFinding[] = [];
 
   if (detectedCategories.length > 0) {
     const categoryBreakdown = detectedCategories
-      .map((c) => `${c.label} (${c.sensitivity})`)
+      .map((category) => `${category.label} (${category.sensitivity})`)
       .join(', ');
+
     findings.push({
       id: 'PF-CONF-1',
       statement: `Detected ${detectedCategories.length} of 7 tracked personal data ${
         detectedCategories.length === 1 ? 'category' : 'categories'
       }: ${categoryBreakdown}.`,
-      uncertainty: detectedCategories.every((c) => c.uncertainty === 'CONFIRMED') ? 'CONFIRMED' : 'INFERRED',
+      uncertainty: detectedCategories.every(
+        (category) => category.uncertainty === 'CONFIRMED'
+      )
+        ? 'CONFIRMED'
+        : 'INFERRED',
       rationale:
-        'Each category retains its own individual sensitivity rating based on explicit or inferred field indicators.',
+        'Each category retains its own individual sensitivity rating based on explicit or inferred text indicators. Detection confirms that an indicator appears in the submitted text; it does not independently establish actual collection.',
+    });
+  }
+
+  if (retentionRiskStatements.length > 0) {
+    findings.push({
+      id: 'PF-INF-RET',
+      statement: `${retentionRiskStatements.join('; ')}. This indicates limited practical control over stored information; it is a risk observation, not a legal compliance determination.`,
+      uncertainty: 'INFERRED',
+      rationale:
+        'Explicit retention and deletion language can limit reversibility, but this text alone does not establish legal compliance or actual backend behavior.',
     });
   }
 
@@ -354,7 +558,7 @@ export function analyzePrivacyText(rawText: string, provenance: DataProvenance =
     detectedCategories.length === 0
       ? 'No tracked personal data categories were detected in the provided text. Ensure the full form fields or privacy policy excerpt are pasted.'
       : `Detected ${detectedCategories.length} of 7 categories (${detectedCategories
-          .map((c) => `${c.label}: ${c.sensitivity}`)
+          .map((category) => `${category.label}: ${category.sensitivity}`)
           .join(', ')}). Aggregate privacy risk: ${overallSensitivity} (score ${rawScore}/${maxPossibleScore}). ${
           missingDisclosures.length > 0
             ? `${missingDisclosures.length} key privacy disclosures are absent and remain UNKNOWN.`
@@ -362,7 +566,9 @@ export function analyzePrivacyText(rawText: string, provenance: DataProvenance =
         }`;
 
   return {
-    id: `PRV-${Date.now().toString(36).toUpperCase()}-${(++privacySequence).toString(36).toUpperCase()}`,
+    id: `PRV-${Date.now().toString(36).toUpperCase()}-${(
+      ++privacySequence
+    ).toString(36).toUpperCase()}`,
     provenance,
     rawCharCount: trimmed.length,
     redactionTriggered: redactionCheck.triggered,

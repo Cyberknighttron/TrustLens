@@ -1,14 +1,25 @@
-import { SAMPLE_EVIDENCE_DATASET } from '../data/sampleDataset';
+import { decodeHtmlEntities } from './htmlEntities';
 import {
   ClaimAnalysisResult,
   ClaimVerdict,
-  ClaimVerificationMode,
   EvidenceRecord,
   EvidenceRelevance,
   SubclaimEvaluation,
   SubclaimEvidenceMatch,
   UncertaintyLabel,
 } from '../types/trustlens';
+import type {
+  ClaimUnderstanding,
+  ExternalFactCheckRecord,
+  ProviderOutcome,
+  ProviderOutcomeStatus,
+} from '../types/providers';
+import {
+  isClaimUnderstanding,
+  isExternalFactCheckRecord,
+  parseProviderOutcome,
+} from '../types/providers';
+import { isClaimDecompositionPlausible } from './claimDecompositionGuard';
 
 let claimSequence = 0;
 
@@ -25,6 +36,18 @@ interface LiveApiResponse {
   status: 'ok' | 'no_results' | 'unavailable' | 'error';
   message: string;
   items: LiveApiItem[];
+  factCheckOutcomes?: ProviderOutcome<ExternalFactCheckRecord>[];
+}
+
+function isLiveApiStatus(
+  status: unknown
+): status is LiveApiResponse['status'] {
+  return (
+    status === 'ok' ||
+    status === 'no_results' ||
+    status === 'unavailable' ||
+    status === 'error'
+  );
 }
 
 const LIVE_STOPWORDS = new Set([
@@ -101,76 +124,207 @@ const LIVE_STOPWORDS = new Set([
   'one',
   'two',
   'did',
-  'does',
   'had',
   'her',
   'him',
   'his',
   'she',
   'now',
-  'how',
   'why',
   'yes',
 ]);
 
-const CONTRADICTION_MARKERS = [
-  'disproven',
-  'pseudoscientific',
-  'pseudoscience',
-  'scientifically false',
-  'debunked',
-  'conspiracy theory',
-  'misconception',
-  'unfounded',
-  'false claim',
-  'no evidence',
-  'does not cure',
-  'do not cure',
-  'not effective',
-  'cannot cure',
-  'myth',
-  'hoax',
-  'incorrect',
-  'refuted',
-  'contradicted',
-];
+function createClaimId(): string {
+  return `CLM-${Date.now().toString(36).toUpperCase()}-${(
+    ++claimSequence
+  ).toString(36).toUpperCase()}`;
+}
 
 function isUrlInput(raw: string): boolean {
   const trimmed = raw.trim();
+
   return (
-    (/^https?:\/\/\S+$/i.test(trimmed) || /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(trimmed)) &&
+    (
+      /^https?:\/\/\S+$/i.test(trimmed) ||
+      /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/\S*)?$/i.test(trimmed)
+    ) &&
     !/\s/.test(trimmed)
   );
 }
 
 function normalizeText(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9.%\s/-]/g, ' ').replace(/\s+/g, ' ').trim();
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9.%\s/-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function extractContentKeywords(text: string): string[] {
   const words = normalizeText(text)
     .split(/\s+/)
-    .filter((w) => w.length >= 3 && !LIVE_STOPWORDS.has(w));
+    .filter((word) => word.length >= 3 && !LIVE_STOPWORDS.has(word));
+
   return Array.from(new Set(words));
 }
 
-function hasDemoEntityReference(normalized: string): boolean {
-  return SAMPLE_EVIDENCE_DATASET.some((item) =>
-    item.entityKeywords.some((ek) => normalized.includes(ek.toLowerCase()))
-  );
+interface ClaimDecomposition {
+  subclaims: string[];
+  providerStatus: ProviderOutcomeStatus;
+  decompositionSource: 'gemini' | 'deterministic';
+  errorCode?: string;
+}
+
+function includeOriginalClaim(
+  original: string,
+  supplementarySubclaims: string[]
+): string[] {
+  const originalKey = normalizeText(original).replace(/[.,;:!?]+$/g, '').trim();
+  return [
+    original,
+    ...supplementarySubclaims.filter(
+      (subclaim) =>
+        normalizeText(subclaim).replace(/[.,;:!?]+$/g, '').trim() !==
+        originalKey
+    ),
+  ];
+}
+
+async function understandClaim(
+  input: string,
+  inputType: 'claim' | 'url'
+): Promise<ClaimDecomposition> {
+  const deterministicSubclaims = includeOriginalClaim(input, decomposeClaims(input));
+
+  if (inputType === 'url') {
+    return {
+      subclaims: deterministicSubclaims,
+      providerStatus: 'unavailable',
+      decompositionSource: 'deterministic',
+      errorCode: 'GEMINI_URL_INPUT_SKIPPED',
+    };
+  }
+
+  let response: Response;
+  try {
+    response = await fetch('/api/claim/understand', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ claim: input }),
+      signal: AbortSignal.timeout(11_000),
+    });
+  } catch (error) {
+    const timedOut =
+      error instanceof Error &&
+      (error.name === 'TimeoutError' || error.name === 'AbortError');
+    return {
+      subclaims: deterministicSubclaims,
+      providerStatus: timedOut ? 'error' : 'unavailable',
+      decompositionSource: 'deterministic',
+      errorCode: timedOut ? 'GEMINI_TIMEOUT' : 'GEMINI_REQUEST_FAILED',
+    };
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    return {
+      subclaims: deterministicSubclaims,
+      providerStatus: 'error',
+      decompositionSource: 'deterministic',
+      errorCode: 'GEMINI_INVALID_RESPONSE',
+    };
+  }
+
+  const outcome = parseProviderOutcome(payload, isClaimUnderstanding);
+  if (!outcome || (outcome.status === 'success' && outcome.items.length !== 1)) {
+    return {
+      subclaims: deterministicSubclaims,
+      providerStatus: response.status === 429 ? 'rate_limited' : 'error',
+      decompositionSource: 'deterministic',
+      errorCode:
+        response.status === 429
+          ? 'GEMINI_RATE_LIMITED'
+          : 'GEMINI_INVALID_RESPONSE',
+    };
+  }
+
+  if (!response.ok && outcome.status === 'success') {
+    return {
+      subclaims: deterministicSubclaims,
+      providerStatus: response.status === 429 ? 'rate_limited' : 'error',
+      decompositionSource: 'deterministic',
+      errorCode:
+        response.status === 429
+          ? 'GEMINI_RATE_LIMITED'
+          : 'GEMINI_HTTP_ERROR',
+    };
+  }
+
+  if (outcome.status !== 'success') {
+    return {
+      subclaims: deterministicSubclaims,
+      providerStatus: outcome.status,
+      decompositionSource: 'deterministic',
+      ...(outcome.errorCode ? { errorCode: outcome.errorCode } : {}),
+    };
+  }
+
+  if (!isClaimDecompositionPlausible(input, outcome.items[0])) {
+    return {
+      subclaims: deterministicSubclaims,
+      providerStatus: 'error',
+      decompositionSource: 'deterministic',
+      errorCode: 'GEMINI_SUSPICIOUS_DECOMPOSITION',
+    };
+  }
+
+  return {
+    subclaims: includeOriginalClaim(input, outcome.items[0].subclaims),
+    providerStatus: 'success',
+    decompositionSource: 'gemini',
+  };
+}
+
+function withClaimUnderstanding(
+  result: ClaimAnalysisResult,
+  decomposition: ClaimDecomposition
+): ClaimAnalysisResult {
+  return {
+    ...result,
+    claimUnderstanding: {
+      providerStatus: decomposition.providerStatus,
+      decompositionSource: decomposition.decompositionSource,
+      ...(decomposition.errorCode
+        ? { errorCode: decomposition.errorCode }
+        : {}),
+    },
+  };
 }
 
 /**
- * Decomposes multi-statement input into individual subclaims while protecting URLs/domains
- * from being split on dots.
+ * Decomposes multi-statement input into individual subclaims.
+ *
+ * URLs and domains are temporarily protected so their dots do not
+ * accidentally split the input into separate statements.
+ *
+ * Conjunctions such as "and" and "while" are deliberately preserved.
+ * Splitting on conjunctions can change the meaning of a statement.
  */
 export function decomposeClaims(rawInput: string): string[] {
   const trimmed = rawInput.trim();
-  if (!trimmed) return [];
-  if (isUrlInput(trimmed)) return [trimmed];
 
-  // Protect domains/URLs so dots inside hostnames do not trigger sentence splits
+  if (!trimmed) {
+    return [];
+  }
+
+  if (isUrlInput(trimmed)) {
+    return [trimmed];
+  }
+
   const protectedTokens: string[] = [];
+
   let working = trimmed.replace(
     /(?:https?:\/\/[^\s)]+|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s)]*)?)/gi,
     (match) => {
@@ -180,62 +334,54 @@ export function decomposeClaims(rawInput: string): string[] {
     }
   );
 
-  // Strip a pure intro header like "MeritBridge Portal (__URL__): ..." while keeping context in parent input
+  // Remove a short introductory header such as "Requirements: ..."
   const colonIdx = working.indexOf(':');
+
   if (colonIdx > 0 && colonIdx < 95) {
     const beforeColon = working.slice(0, colonIdx).trim();
     const afterColon = working.slice(colonIdx + 1).trim();
+
     if (afterColon.length >= 10 && beforeColon.split(/\s+/).length <= 12) {
       working = afterColon;
     }
   }
 
-  // Normalize bullet points and newlines into sentence breaks
   working = working
     .replace(/\r\n/g, '\n')
     .replace(/\n+\s*(?:[-*•]|\d+[.)])\s+/g, '. ')
     .replace(/\n+/g, '. ');
 
-  // Split on sentence punctuation or semicolons
   const sentenceParts = working
     .split(/(?:[;!?]+|\.(?=\s|$))/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 3);
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 3);
 
-  // Further split compound sentences connected by ", and ", " and ", " while ", " plus "
-  // while preserving prepositional pairs such as "between X and Y".
-  const subclaims: string[] = [];
-  for (const part of sentenceParts) {
-    const protectedBetween = part.replace(
-      /\bbetween\s+([^,;.]+?)\s+and\s+([^,;.]+)/gi,
-      (_full, a: string, b: string) => `between ${a} __BETWEEN_AND__ ${b}`
-    );
-    const clauses = protectedBetween
-      .split(/\s*(?:,\s+and\s+|\s+and\s+|\s+while\s+|\s+plus\s+|,\s+but\s+)\s*/i)
-      .map((c) => c.replace(/__BETWEEN_AND__/g, 'and').trim())
-      .filter(Boolean);
+  const restored = sentenceParts
+    .map((part) => {
+      let output = part;
 
-    if (clauses.length > 1 && clauses.every((c) => c.split(/\s+/).length >= 3)) {
-      subclaims.push(...clauses);
-    } else {
-      subclaims.push(part);
-    }
-  }
-
-  // Restore protected URL/domain tokens and clean trailing punctuation
-  const restored = subclaims
-    .map((s) => {
-      let out = s;
-      protectedTokens.forEach((orig, idx) => {
-        out = out.replace(new RegExp(`__URL_TOKEN_${idx}__`, 'g'), orig);
+      protectedTokens.forEach((original, index) => {
+        output = output.replace(
+          new RegExp(`__URL_TOKEN_${index}__`, 'g'),
+          original
+        );
       });
-      return out.replace(/^[-•*\s]+/, '').replace(/[.,;:\s]+$/, '').trim();
+
+      return output
+        .replace(/^[-•*\s]+/, '')
+        .replace(/[.,;:\s]+$/, '')
+        .trim();
     })
-    .filter((s) => s.length >= 4);
+    .filter((part) => part.length >= 4);
 
   const unique: string[] = [];
+
   for (const item of restored) {
-    if (!unique.some((existing) => existing.toLowerCase() === item.toLowerCase())) {
+    if (
+      !unique.some(
+        (existing) => existing.toLowerCase() === item.toLowerCase()
+      )
+    ) {
       unique.push(item);
     }
   }
@@ -243,245 +389,45 @@ export function decomposeClaims(rawInput: string): string[] {
   return unique.length > 0 ? unique : [trimmed];
 }
 
-function evaluateSubclaimAgainstDemo(
-  subclaimText: string,
-  index: number,
-  parentNormalized: string,
-  isUrlOnly: boolean
-): SubclaimEvaluation {
-  const subNorm = normalizeText(subclaimText);
-  const evidenceMatches: SubclaimEvidenceMatch[] = [];
-
-  for (const item of SAMPLE_EVIDENCE_DATASET) {
-    const entityMatchedInSubclaim = item.entityKeywords.some((ek) =>
-      subNorm.includes(ek.toLowerCase())
-    );
-    const entityMatchedInParent = item.entityKeywords.some((ek) =>
-      parentNormalized.includes(ek.toLowerCase())
-    );
-    const hasEntityMatch = entityMatchedInSubclaim || entityMatchedInParent;
-
-    const matchedTopics = item.topicRules.filter((rule) =>
-      rule.phrases.some((phrase) => subNorm.includes(phrase.toLowerCase()))
-    );
-
-    if (hasEntityMatch && matchedTopics.length > 0) {
-      const primaryTopic = matchedTopics[0];
-      evidenceMatches.push({
-        evidence: item,
-        relevance: primaryTopic.stance,
-        matchReason: `Matches entity and subclaim topic (${primaryTopic.topicLabel}).`,
-      });
-    } else if (!hasEntityMatch && matchedTopics.length > 0) {
-      evidenceMatches.push({
-        evidence: item,
-        relevance: 'Partially Relevant',
-        matchReason: `Topic overlap (${matchedTopics[0].topicLabel}), but the claim does not specify an entity/domain matching this DEMO DATA record.`,
-      });
-    } else if (hasEntityMatch && isUrlOnly) {
-      evidenceMatches.push({
-        evidence: item,
-        relevance: 'Partially Relevant',
-        matchReason:
-          'URL domain matches this DEMO DATA record, but no specific statement was provided to verify.',
-      });
-    }
-  }
-
-  if (evidenceMatches.length === 0) {
-    for (const item of SAMPLE_EVIDENCE_DATASET) {
-      const hasEntityMatch = item.entityKeywords.some((ek) =>
-        parentNormalized.includes(ek.toLowerCase())
-      );
-      if (hasEntityMatch) {
-        evidenceMatches.push({
-          evidence: item,
-          relevance: 'Partially Relevant',
-          matchReason:
-            'Shares the referenced entity/domain in DEMO DATA, but this record does not address this specific subclaim assertion.',
-        });
-      }
-    }
-  }
-
-  const disputing = evidenceMatches.filter((m) => m.relevance === 'Disputes');
-  const supporting = evidenceMatches.filter((m) => m.relevance === 'Supports');
-  const partial = evidenceMatches.filter((m) => m.relevance === 'Partially Relevant');
-
-  let verdict: ClaimVerdict = 'Inconclusive';
-  let evidenceMatch: UncertaintyLabel = 'UNKNOWN';
-  let explanation = '';
-
-  if (disputing.length > 0) {
-    verdict = 'Disputed';
-    // A match against a fictional demo record is a rule-based dataset match,
-    // never a confirmation of a real-world fact, so it cannot be CONFIRMED.
-    evidenceMatch = 'INFERRED';
-    const firstDispute = SAMPLE_EVIDENCE_DATASET.find((d) => d.id === disputing[0].evidence.id);
-    explanation = `Disputed by ${disputing.map((d) => d.evidence.id).join(', ')} (DEMO DATA): ${
-      firstDispute?.explanation ?? disputing[0].evidence.excerpt
-    } This is a match against fictional demo records only — it does not verify any real-world fact.`;
-  } else if (supporting.length > 0) {
-    verdict = 'Supported';
-    evidenceMatch = 'INFERRED';
-    const firstSupport = SAMPLE_EVIDENCE_DATASET.find((d) => d.id === supporting[0].evidence.id);
-    explanation = `Supported by ${supporting.map((s) => s.evidence.id).join(', ')} (DEMO DATA): ${
-      firstSupport?.explanation ?? supporting[0].evidence.excerpt
-    } This is a match against fictional demo records only — it does not verify any real-world fact.`;
-  } else if (partial.length > 0) {
-    verdict = 'Inconclusive';
-    evidenceMatch = 'INFERRED';
-    explanation = isUrlOnly
-      ? 'The URL domain matches DEMO DATA records, but no specific claim statement was supplied to support or dispute.'
-      : 'Only partially relevant DEMO DATA records were found (entity or topic overlap without direct confirmation/refutation of this subclaim). Verdict remains Inconclusive.';
-  } else {
-    verdict = 'Inconclusive';
-    evidenceMatch = 'UNKNOWN';
-    explanation =
-      'No relevant records were found in the local DEMO DATA sample evidence dataset for this subclaim.';
-  }
-
-  return {
-    id: `SC-${index + 1}`,
-    text: subclaimText,
-    verdict,
-    evidenceMatch,
-    explanation,
-    evidenceMatches,
-  };
-}
-
-export function analyzeClaimAgainstDemoDataset(
-  rawInput: string,
-  overrideRetrievalStatus?: string
-): ClaimAnalysisResult {
-  const trimmed = rawInput.trim();
-  const parentNormalized = normalizeText(trimmed);
-  const inputType: 'claim' | 'url' = isUrlInput(trimmed) ? 'url' : 'claim';
-  const isUrlOnly = inputType === 'url';
-
-  const extractedTexts = decomposeClaims(trimmed);
-  const subclaims = extractedTexts.map((text, idx) =>
-    evaluateSubclaimAgainstDemo(text, idx, parentNormalized, isUrlOnly)
-  );
-
-  const evidenceMap = new Map<
-    string,
-    { evidence: EvidenceRecord; relevance: EvidenceRelevance; matchReason: string }
-  >();
-
-  for (const sc of subclaims) {
-    for (const m of sc.evidenceMatches) {
-      const existing = evidenceMap.get(m.evidence.id);
-      if (!existing) {
-        evidenceMap.set(m.evidence.id, m);
-      } else if (
-        existing.relevance === 'Partially Relevant' &&
-        (m.relevance === 'Supports' || m.relevance === 'Disputes')
-      ) {
-        evidenceMap.set(m.evidence.id, m);
-      }
-    }
-  }
-
-  const matchedEvidence = Array.from(evidenceMap.values());
-
-  const disputedSubs = subclaims.filter((s) => s.verdict === 'Disputed');
-  const supportedSubs = subclaims.filter((s) => s.verdict === 'Supported');
-  const inconclusiveSubs = subclaims.filter((s) => s.verdict === 'Inconclusive');
-
-  let verdict: ClaimVerdict = 'Inconclusive';
-  let evidenceMatchStatus: UncertaintyLabel = 'UNKNOWN';
-  let explanation = '';
-
-  if (disputedSubs.length > 0) {
-    verdict = 'Disputed';
-    evidenceMatchStatus = 'INFERRED';
-    explanation = `Overall verdict is Disputed: ${disputedSubs.length} of ${subclaims.length} subclaim(s) conflict with DEMO DATA sample evidence (${disputedSubs.map((s) => s.id).join(', ')})${
-      supportedSubs.length > 0
-        ? `, while ${supportedSubs.length} subclaim(s) (${supportedSubs.map((s) => s.id).join(', ')}) are supported`
-        : ''
-    }${
-      inconclusiveSubs.length > 0
-        ? ` and ${inconclusiveSubs.length} subclaim(s) remain Inconclusive`
-        : ''
-    }. These verdicts come from rule-based matches against fictional demo records and do not confirm or refute any real-world fact.`;
-  } else if (subclaims.length > 0 && supportedSubs.length === subclaims.length) {
-    verdict = 'Supported';
-    evidenceMatchStatus = 'INFERRED';
-    explanation =
-      subclaims.length === 1
-        ? supportedSubs[0].explanation
-        : `All ${subclaims.length} extracted subclaims matched supporting DEMO DATA sample evidence via rule-based topic matching. This is a dataset match against fictional records, not real-world fact verification.`;
-  } else if (supportedSubs.length > 0 && inconclusiveSubs.length > 0) {
-    verdict = 'Inconclusive';
-    evidenceMatchStatus = 'INFERRED';
-    explanation = `${supportedSubs.length} subclaim(s) matched supporting DEMO DATA evidence (${supportedSubs.map((s) => s.id).join(', ')}), but ${inconclusiveSubs.length} subclaim(s) (${inconclusiveSubs.map((s) => s.id).join(', ')}) lack sufficient evidence. Overall claim verdict is Inconclusive.`;
-  } else if (matchedEvidence.some((m) => m.relevance === 'Partially Relevant')) {
-    verdict = 'Inconclusive';
-    evidenceMatchStatus = 'INFERRED';
-    explanation =
-      inputType === 'url'
-        ? 'The entered URL matches a domain in the local DEMO DATA dataset, but TrustLens does not fetch or inspect live external websites, and no specific verifiable claim statement was provided.'
-        : 'Only partially relevant DEMO DATA records were found; insufficient direct evidence exists to support or dispute the claim.';
-  } else {
-    verdict = 'Inconclusive';
-    evidenceMatchStatus = 'UNKNOWN';
-    explanation =
-      inputType === 'url'
-        ? 'No matching domain or entry was found in the local DEMO DATA sample evidence dataset. TrustLens does not crawl arbitrary URLs, so verification returns Inconclusive.'
-        : 'No matching record was found in the local DEMO DATA sample evidence dataset. Because TrustLens does not invent sources, this claim returns Inconclusive.';
-  }
-
-  return {
-    id: `CLM-${Date.now().toString(36).toUpperCase()}-${(++claimSequence).toString(36).toUpperCase()}`,
-    input: trimmed,
-    inputType,
-    verdict,
-    uncertainty: evidenceMatchStatus,
-    evidenceMatchStatus,
-    provenance: 'demo',
-    sourceMode: 'Built-in Demo Dataset',
-    retrievalStatus:
-      overrideRetrievalStatus ??
-      (matchedEvidence.length > 0
-        ? `Matched ${matchedEvidence.length} record(s) in Built-in Demo Dataset`
-        : 'No matching records in Built-in Demo Dataset'),
-    explanation,
-    verificationBoundary:
-      inputType === 'url'
-        ? 'Demo Dataset Mode: Checked entered URL against the built-in DEMO DATA sample evidence dataset. TrustLens does not crawl live website pages. Dataset matches are rule-based and never confirm real-world facts.'
-        : 'Built-in Demo Dataset Mode: Statements are decomposed and checked against built-in DEMO DATA records rather than live web search. Dataset matches are rule-based and never confirm real-world facts.',
-    subclaims,
-    matchedEvidence,
-    analyzedAt: new Date().toISOString(),
-    isDemoMatch: matchedEvidence.length > 0,
-  };
-}
-
+/**
+ * Live search snippets are used only to identify topical relevance.
+ *
+ * Keyword overlap, contradiction words, and snippet wording are not
+ * sufficient to establish semantic entailment or contradiction.
+ * Therefore, live evidence never automatically produces Supported
+ * or Disputed verdicts.
+ */
 function evaluateSubclaimAgainstLiveItems(
   subclaimText: string,
   index: number,
   liveItems: LiveApiItem[]
 ): SubclaimEvaluation {
-  const subNorm = normalizeText(subclaimText);
   const subKeywords = extractContentKeywords(subclaimText);
-  const subHasNegation = /\b(not|never|no|none|cannot|can't|doesn't|don't|isn't|aren't)\b/.test(
-    subNorm
-  );
 
   const evidenceMatches: SubclaimEvidenceMatch[] = liveItems.map((item) => {
-    const combinedText = `${item.title} ${item.summary}`.toLowerCase();
-    const matchedWords = subKeywords.filter(
-      (kw) => combinedText.includes(kw) || combinedText.includes(kw.slice(0, Math.max(4, kw.length - 1)))
+    const title = decodeHtmlEntities(item.title);
+    const summary = decodeHtmlEntities(item.summary);
+    const provider = decodeHtmlEntities(item.provider);
+
+    const combinedText = `${title} ${summary}`;
+    const evidenceKeywords = new Set(
+      extractContentKeywords(combinedText)
     );
-    const overlapRatio = subKeywords.length > 0 ? matchedWords.length / subKeywords.length : 0;
+
+    const matchedWords = subKeywords.filter((keyword) =>
+      evidenceKeywords.has(keyword)
+    );
+
+    const overlapRatio =
+      subKeywords.length > 0
+        ? matchedWords.length / subKeywords.length
+        : 0;
 
     const record: EvidenceRecord = {
       id: item.id,
-      title: item.title,
-      sourceLabel: item.provider,
-      excerpt: item.summary,
+      title,
+      sourceLabel: provider,
+      excerpt: summary,
       recordedDate: item.retrievedAt.slice(0, 10),
       isDemoData: false,
       provenance: 'real_user',
@@ -495,71 +441,31 @@ function evaluateSubclaimAgainstLiveItems(
         matchReason:
           matchedWords.length === 0
             ? 'Retrieved article does not share key topic terms with this subclaim.'
-            : `Low keyword overlap (${matchedWords.length}/${subKeywords.length} terms); treated as unrelated so it cannot skew the verdict.`,
-      };
-    }
-
-    const hitContradictionMarker = CONTRADICTION_MARKERS.find((marker) =>
-      combinedText.includes(marker)
-    );
-
-    // Also check opposite negation polarity when subclaim is affirmative
-    const summaryHasNegation = /\b(not|never|no evidence|does not|do not|cannot|neither)\b/.test(
-      combinedText
-    );
-    const polarityConflict = !subHasNegation && summaryHasNegation && hitContradictionMarker !== undefined;
-
-    if (hitContradictionMarker && (!subHasNegation || polarityConflict)) {
-      return {
-        evidence: record,
-        relevance: 'Disputes',
-        matchReason: `Retrieved summary overlaps on [${matchedWords.slice(0, 4).join(', ')}] and contains contradicting language ("${hitContradictionMarker}").`,
-      };
-    }
-
-    // Check strong contextual support (high topic overlap + matching affirmative/negative tone)
-    if (matchedWords.length >= 3 || overlapRatio >= 0.45) {
-      return {
-        evidence: record,
-        relevance: 'Supports',
-        matchReason: `Contextual alignment across ${matchedWords.length} key terms [${matchedWords.slice(0, 4).join(', ')}] with no contradicting cues.`,
+            : `Low keyword overlap (${matchedWords.length}/${subKeywords.length} terms); treated as unrelated.`,
       };
     }
 
     return {
       evidence: record,
       relevance: 'Partially Relevant',
-      matchReason: `Partial topic overlap [${matchedWords.slice(0, 3).join(', ')}]; summary does not directly confirm or refute the full subclaim.`,
+      matchReason: `Topical keyword overlap [${matchedWords
+        .slice(0, 4)
+        .join(', ')}]. This indicates possible relevance only; it does not establish that the source supports or disputes the claim.`,
     };
   });
 
-  const disputing = evidenceMatches.filter((m) => m.relevance === 'Disputes');
-  const supporting = evidenceMatches.filter((m) => m.relevance === 'Supports');
-  const partial = evidenceMatches.filter((m) => m.relevance === 'Partially Relevant');
+  const partial = evidenceMatches.filter(
+    (match) => match.relevance === 'Partially Relevant'
+  );
 
-  let verdict: ClaimVerdict = 'Inconclusive';
-  let evidenceMatch: UncertaintyLabel = 'UNKNOWN';
-  let explanation = '';
+  const verdict: ClaimVerdict = 'Inconclusive';
+  const evidenceMatch: UncertaintyLabel =
+    partial.length > 0 ? 'INFERRED' : 'UNKNOWN';
 
-  if (disputing.length > 0) {
-    verdict = 'Disputed';
-    evidenceMatch = 'INFERRED';
-    explanation = `Retrieved public source "${disputing[0].evidence.title}" contains contradicting evidence regarding this statement. Public summaries indicate a dispute, though search snippets alone are not formal proof.`;
-  } else if (supporting.length > 0) {
-    verdict = 'Supported';
-    evidenceMatch = 'INFERRED';
-    explanation = `Retrieved public source "${supporting[0].evidence.title}" aligns contextually with this statement. Note: a public search summary provides supporting context and does not independently prove absolute truth.`;
-  } else if (partial.length > 0) {
-    verdict = 'Inconclusive';
-    evidenceMatch = 'INFERRED';
-    explanation =
-      'Retrieved public summaries only partially overlap with this subclaim and are insufficient to support or dispute it.';
-  } else {
-    verdict = 'Inconclusive';
-    evidenceMatch = 'UNKNOWN';
-    explanation =
-      'Retrieved public sources were unrelated to this specific subclaim. Insufficient reliable evidence is available.';
-  }
+  const explanation =
+    partial.length > 0
+      ? 'Retrieved public summaries share some topic terms with this subclaim. Keyword overlap cannot establish whether the sources semantically support or contradict the assertion, so the verdict remains Inconclusive.'
+      : 'Retrieved public sources did not contain sufficient topical overlap with this subclaim. No reliable conclusion can be drawn from the available results.';
 
   return {
     id: `SC-${index + 1}`,
@@ -571,168 +477,332 @@ function evaluateSubclaimAgainstLiveItems(
   };
 }
 
-function analyzeWithDemoFallback(input: string, status: string): ClaimAnalysisResult {
-  const result = analyzeClaimAgainstDemoDataset(input, status);
+function createUnavailableResult(
+  input: string,
+  inputType: 'claim' | 'url',
+  extractedTexts: string[],
+  retrievalStatus: string
+): ClaimAnalysisResult {
   return {
-    ...result,
-    provenance: 'demo',
-    sourceMode: 'Demo Fallback Dataset',
+    id: createClaimId(),
+    input,
+    inputType,
+    verdict: 'Inconclusive',
+    uncertainty: 'UNKNOWN',
+    evidenceMatchStatus: 'UNKNOWN',
+    provenance: 'real_user',
+    sourceMode: 'Live Evidence Retrieval Unavailable',
+    retrievalStatus,
+    explanation:
+      'Evidence retrieval was unavailable, so no claim conclusion could be reached.',
     verificationBoundary:
-      'Live evidence retrieval was unavailable. This result uses only fictional DEMO DATA records and is not a real-world verification.',
+      'No evidence was available because the retrieval request failed or returned an invalid response. This result is not a verification.',
+    subclaims: extractedTexts.map((text, index) => ({
+      id: `SC-${index + 1}`,
+      text,
+      verdict: 'Inconclusive',
+      evidenceMatch: 'UNKNOWN',
+      explanation: 'Evidence retrieval was unavailable for this subclaim.',
+      evidenceMatches: [],
+    })),
+    matchedEvidence: [],
+    analyzedAt: new Date().toISOString(),
+    isDemoMatch: false,
   };
 }
 
-export async function analyzeClaimWithLiveFallback(
-  rawInput: string,
-  mode: ClaimVerificationMode = 'auto'
+function createNoResultsResult(
+  input: string,
+  inputType: 'claim' | 'url',
+  extractedTexts: string[],
+  retrievalStatus: string
+): ClaimAnalysisResult {
+  return {
+    ...createUnavailableResult(
+      input,
+      inputType,
+      extractedTexts,
+      retrievalStatus
+    ),
+    sourceMode: 'Live Evidence Retrieval',
+    explanation:
+      'The search completed successfully but returned no results. No evidence is available to support or dispute the claim.',
+    verificationBoundary:
+      'Public evidence retrieval completed with zero results. TrustLens does not fabricate sources or verdicts.',
+    subclaims: extractedTexts.map((text, index) => ({
+      id: `SC-${index + 1}`,
+      text,
+      verdict: 'Inconclusive',
+      evidenceMatch: 'UNKNOWN',
+      explanation: 'No public evidence results were returned for this subclaim.',
+      evidenceMatches: [],
+    })),
+  };
+}
+
+function invalidFactCheckOutcome(): ProviderOutcome<ExternalFactCheckRecord> {
+  return {
+    providerId: 'google_fact_check',
+    status: 'error',
+    items: [],
+    completedAt: new Date().toISOString(),
+    errorCode: 'GOOGLE_FACT_CHECK_INVALID_OUTCOME',
+  };
+}
+
+function parseFactCheckOutcomes(
+  value: unknown
+): ProviderOutcome<ExternalFactCheckRecord>[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 5) {
+    return [invalidFactCheckOutcome()];
+  }
+
+  const outcomes: ProviderOutcome<ExternalFactCheckRecord>[] = [];
+  for (const item of value) {
+    const outcome = parseProviderOutcome(item, isExternalFactCheckRecord);
+    if (!outcome || outcome.providerId !== 'google_fact_check') {
+      return [invalidFactCheckOutcome()];
+    }
+    outcomes.push(outcome);
+  }
+  return outcomes;
+}
+
+function withFactCheckOutcomes(
+  result: ClaimAnalysisResult,
+  outcomes?: ProviderOutcome<ExternalFactCheckRecord>[]
+): ClaimAnalysisResult {
+  return outcomes ? { ...result, factCheckOutcomes: outcomes } : result;
+}
+
+function isLiveApiItem(value: unknown): value is LiveApiItem {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const item = value as Record<string, unknown>;
+  if (
+    typeof item.id !== 'string' ||
+    !item.id.trim() ||
+    typeof item.title !== 'string' ||
+    !item.title.trim() ||
+    typeof item.url !== 'string' ||
+    typeof item.summary !== 'string' ||
+    typeof item.provider !== 'string' ||
+    !item.provider.trim() ||
+    typeof item.retrievedAt !== 'string' ||
+    !Number.isFinite(Date.parse(item.retrievedAt))
+  ) {
+    return false;
+  }
+
+  try {
+    const url = new URL(item.url);
+    return url.protocol === 'http:' || url.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function parseLiveApiResponse(value: unknown): LiveApiResponse | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const response = value as Record<string, unknown>;
+  if (
+    !isLiveApiStatus(response.status) ||
+    typeof response.message !== 'string' ||
+    !Array.isArray(response.items)
+  ) {
+    return null;
+  }
+
+  const items = response.items.filter(isLiveApiItem);
+  if (items.length !== response.items.length) return null;
+  if (
+    response.status !== 'ok' &&
+    items.length > 0
+  ) {
+    return null;
+  }
+
+  return {
+    status: response.status,
+    message: response.message,
+    items,
+    ...(response.factCheckOutcomes !== undefined
+      ? { factCheckOutcomes: parseFactCheckOutcomes(response.factCheckOutcomes) }
+      : {}),
+  };
+}
+
+export async function analyzeClaimWithEvidenceRetrieval(
+  rawInput: string
 ): Promise<ClaimAnalysisResult> {
   const trimmed = rawInput.trim();
-  const parentNormalized = normalizeText(trimmed);
   const inputType: 'claim' | 'url' = isUrlInput(trimmed) ? 'url' : 'claim';
+  const decomposition = await understandClaim(trimmed, inputType);
+  const extractedTexts = decomposition.subclaims;
 
-  // Use Built-in Demo Dataset when Demo Only mode is selected or input references fictional DEMO DATA entities
-  if (mode === 'demo_only' || hasDemoEntityReference(parentNormalized)) {
-    return analyzeClaimAgainstDemoDataset(
-      trimmed,
-      mode === 'demo_only'
-        ? 'Demo Dataset Only mode selected — evaluated locally against DEMO DATA'
-        : 'Matched fictional DEMO DATA entity — evaluated locally against Built-in Demo Dataset'
+  let response: Response;
+  try {
+    response = await fetch('/api/evidence/retrieve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query: trimmed,
+        subclaims: extractedTexts,
+      }),
+      signal: AbortSignal.timeout(7000),
+    });
+  } catch {
+    return withClaimUnderstanding(
+      createUnavailableResult(
+        trimmed,
+        inputType,
+        extractedTexts,
+        'Live evidence retrieval failed because the network request was unavailable.'
+      ),
+      decomposition
     );
   }
 
-  const extractedTexts = decomposeClaims(trimmed);
-
-  try {
-    const response = await fetch('/api/evidence/retrieve', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: trimmed, subclaims: extractedTexts }),
-      signal: AbortSignal.timeout(7000),
-    });
-
-    if (!response.ok) {
-      return analyzeWithDemoFallback(
+  if (!response.ok) {
+    return withClaimUnderstanding(
+      createUnavailableResult(
         trimmed,
-        `Live retrieval service returned HTTP ${response.status} — evaluated against fictional DEMO DATA`
-      );
+        inputType,
+        extractedTexts,
+        `Live evidence retrieval failed with HTTP ${response.status}.`
+      ),
+      decomposition
+    );
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    return withClaimUnderstanding(
+      createUnavailableResult(
+        trimmed,
+        inputType,
+        extractedTexts,
+        'Live evidence retrieval returned malformed JSON.'
+      ),
+      decomposition
+    );
+  }
+
+  const data = parseLiveApiResponse(payload);
+  if (!data) {
+    return withClaimUnderstanding(
+      createUnavailableResult(
+        trimmed,
+        inputType,
+        extractedTexts,
+        'Live evidence retrieval returned a malformed response.'
+      ),
+      decomposition
+    );
+  }
+
+  if (data.status === 'unavailable' || data.status === 'error') {
+    return withClaimUnderstanding(
+      withFactCheckOutcomes(
+        createUnavailableResult(
+          trimmed,
+          inputType,
+          extractedTexts,
+          data.message || 'Live evidence retrieval is unavailable.'
+        ),
+        data.factCheckOutcomes
+      ),
+      decomposition
+    );
+  }
+
+  if (
+    data.status === 'no_results' ||
+    (data.status === 'ok' && data.items.length === 0)
+  ) {
+    return withClaimUnderstanding(
+      withFactCheckOutcomes(
+        createNoResultsResult(
+          trimmed,
+          inputType,
+          extractedTexts,
+          data.message || 'No public evidence results were found.'
+        ),
+        data.factCheckOutcomes
+      ),
+      decomposition
+    );
+  }
+
+  const subclaims = extractedTexts.map((text, index) =>
+    evaluateSubclaimAgainstLiveItems(text, index, data.items)
+  );
+
+  const priority: Record<EvidenceRelevance, number> = {
+    Disputes: 4,
+    Supports: 3,
+    'Partially Relevant': 2,
+    Unrelated: 1,
+  };
+
+  const evidenceMap = new Map<
+    string,
+    {
+      evidence: EvidenceRecord;
+      relevance: EvidenceRelevance;
+      matchReason: string;
     }
+  >();
 
-    const data = (await response.json()) as LiveApiResponse;
+  for (const subclaim of subclaims) {
+    for (const match of subclaim.evidenceMatches) {
+      const existing = evidenceMap.get(match.evidence.id);
 
-    if (data.status === 'unavailable' || data.status === 'error') {
-      return analyzeWithDemoFallback(trimmed, `${data.message} (Evaluated against fictional DEMO DATA)`);
+      if (
+        !existing ||
+        priority[match.relevance] > priority[existing.relevance]
+      ) {
+        evidenceMap.set(match.evidence.id, match);
+      }
     }
+  }
 
-    if (data.status === 'no_results' || !Array.isArray(data.items) || data.items.length === 0) {
-      return {
-        id: `CLM-${Date.now().toString(36).toUpperCase()}-${(++claimSequence).toString(36).toUpperCase()}`,
+  const matchedEvidence = Array.from(evidenceMap.values());
+  const hasRelevantEvidence = matchedEvidence.some(
+    (match) => match.relevance === 'Partially Relevant'
+  );
+  const evidenceMatchStatus: UncertaintyLabel =
+    hasRelevantEvidence ? 'INFERRED' : 'UNKNOWN';
+
+  return withClaimUnderstanding(
+    withFactCheckOutcomes(
+      {
+        id: createClaimId(),
         input: trimmed,
         inputType,
         verdict: 'Inconclusive',
-        uncertainty: 'UNKNOWN',
-        evidenceMatchStatus: 'UNKNOWN',
+        uncertainty: evidenceMatchStatus,
+        evidenceMatchStatus,
         provenance: 'real_user',
         sourceMode: 'Live Evidence Retrieval',
-        retrievalStatus: data.message || 'No matching public evidence found',
-        explanation:
-          'Live public retrieval (Wikipedia & DuckDuckGo) found no relevant sources for this query. Because reliable evidence is unavailable, the verdict is Inconclusive.',
+        retrievalStatus:
+          data.message || `Retrieved ${data.items.length} public source(s)`,
+        explanation: hasRelevantEvidence
+          ? 'Live retrieval found sources with topical overlap, but keyword matching and search snippets cannot establish whether those sources semantically support or contradict the claim. The verdict therefore remains Inconclusive.'
+          : 'Live retrieval returned sources, but they did not have sufficient topical overlap with the specific assertions. No reliable conclusion can be drawn from these results.',
         verificationBoundary:
-          'Live Evidence Retrieval Notice: Queries public Wikipedia and DuckDuckGo summaries without paid APIs. TrustLens never fabricates sources or citations when retrieval returns no matches.',
-        subclaims: extractedTexts.map((text, idx) => ({
-          id: `SC-${idx + 1}`,
-          text,
-          verdict: 'Inconclusive',
-          evidenceMatch: 'UNKNOWN',
-          explanation: 'No relevant public sources retrieved for this subclaim.',
-          evidenceMatches: [],
-        })),
-        matchedEvidence: [],
+          inputType === 'url'
+            ? 'Live Evidence Retrieval Notice: Public summaries were retrieved via Wikipedia & DuckDuckGo using domain/topic keywords. TrustLens does not crawl arbitrary live web pages. Search snippets and topical overlap do not prove a claim.'
+            : 'Live Evidence Retrieval Notice: Public summaries were retrieved via Wikipedia & DuckDuckGo (free, no-key APIs). Keyword overlap indicates topical relevance only; it does not independently prove or refute a claim.',
+        subclaims,
+        matchedEvidence,
         analyzedAt: new Date().toISOString(),
         isDemoMatch: false,
-      };
-    }
-
-    // Evaluate each subclaim against retrieved live items
-    const subclaims = extractedTexts.map((text, idx) =>
-      evaluateSubclaimAgainstLiveItems(text, idx, data.items)
-    );
-
-    // Aggregate unique retrieved evidence items, prioritizing Disputes > Supports > Partially Relevant > Unrelated
-    const priority: Record<EvidenceRelevance, number> = {
-      Disputes: 4,
-      Supports: 3,
-      'Partially Relevant': 2,
-      Unrelated: 1,
-    };
-
-    const evidenceMap = new Map<
-      string,
-      { evidence: EvidenceRecord; relevance: EvidenceRelevance; matchReason: string }
-    >();
-
-    for (const sc of subclaims) {
-      for (const m of sc.evidenceMatches) {
-        const existing = evidenceMap.get(m.evidence.id);
-        if (!existing || priority[m.relevance] > priority[existing.relevance]) {
-          evidenceMap.set(m.evidence.id, m);
-        }
-      }
-    }
-
-    const matchedEvidence = Array.from(evidenceMap.values());
-    const disputedSubs = subclaims.filter((s) => s.verdict === 'Disputed');
-    const supportedSubs = subclaims.filter((s) => s.verdict === 'Supported');
-    const inconclusiveSubs = subclaims.filter((s) => s.verdict === 'Inconclusive');
-
-    let verdict: ClaimVerdict = 'Inconclusive';
-    let evidenceMatchStatus: UncertaintyLabel = 'UNKNOWN';
-    let explanation = '';
-
-    if (disputedSubs.length > 0) {
-      verdict = 'Disputed';
-      evidenceMatchStatus = 'INFERRED';
-      explanation = `Live Evidence Retrieval found contradicting public summary evidence for ${disputedSubs.length} of ${subclaims.length} subclaim(s) (${disputedSubs.map((s) => s.id).join(', ')}). Review the retrieved excerpts below—search summaries alone do not constitute formal verification.`;
-    } else if (subclaims.length > 0 && supportedSubs.length === subclaims.length) {
-      verdict = 'Supported';
-      evidenceMatchStatus = 'INFERRED';
-      explanation = `Retrieved public evidence contextually aligns with all ${subclaims.length} subclaim(s). Note: a search summary provides supporting context and does not independently prove a claim.`;
-    } else if (supportedSubs.length > 0 && inconclusiveSubs.length > 0) {
-      verdict = 'Inconclusive';
-      evidenceMatchStatus = 'INFERRED';
-      explanation = `${supportedSubs.length} subclaim(s) showed contextual alignment, while ${inconclusiveSubs.length} subclaim(s) lacked sufficient reliable evidence. Overall verdict remains Inconclusive.`;
-    } else {
-      verdict = 'Inconclusive';
-      evidenceMatchStatus = matchedEvidence.some((m) => m.relevance === 'Partially Relevant')
-        ? 'INFERRED'
-        : 'UNKNOWN';
-      explanation =
-        'Retrieved public sources were only partially relevant or unrelated to the specific assertions. Insufficient reliable evidence is available to support or dispute the claim.';
-    }
-
-    return {
-      id: `CLM-${Date.now().toString(36).toUpperCase()}-${(++claimSequence).toString(36).toUpperCase()}`,
-      input: trimmed,
-      inputType,
-      verdict,
-      uncertainty: evidenceMatchStatus,
-      evidenceMatchStatus,
-      provenance: 'real_user',
-      sourceMode: 'Live Evidence Retrieval',
-      retrievalStatus: data.message,
-      explanation,
-      verificationBoundary:
-        inputType === 'url'
-          ? 'Live Evidence Retrieval Notice: Public summaries were retrieved via Wikipedia & DuckDuckGo using domain/topic keywords. TrustLens does not crawl arbitrary live web pages, and search snippets alone do not prove a claim.'
-          : 'Live Evidence Retrieval Notice: Public summaries were retrieved via Wikipedia & DuckDuckGo (free, no-key APIs). Search results provide contextual evidence only and do not independently prove a claim.',
-      subclaims,
-      matchedEvidence,
-      analyzedAt: new Date().toISOString(),
-      isDemoMatch: false,
-    };
-  } catch {
-    return analyzeWithDemoFallback(
-      trimmed,
-      'Live retrieval unavailable (offline or proxy unreachable) — evaluated against fictional DEMO DATA'
-    );
-  }
+      },
+      data.factCheckOutcomes
+    ),
+    decomposition
+  );
 }

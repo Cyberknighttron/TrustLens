@@ -26,7 +26,6 @@ export function Panel({
     </section>
   );
 }
-
 /**
  * Level 2 surface: Recessed panel for subclaims, evidence excerpts, and form previews.
  */
@@ -149,22 +148,5 @@ export function NoticeBanner({
       <Icon className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
       <div className="min-w-0 flex-1">{children}</div>
     </div>
-  );
-}
-
-/**
- * Explicit DEMO DATA identifier badge, high-contrast in both dark mode and print.
- */
-export function DemoBadge({
-  label = 'DEMO DATA',
-  className,
-}: {
-  label?: string;
-  className?: string;
-}) {
-  return (
-    <span className={joinClasses('tl-badge tl-badge-neutral font-mono uppercase', className)}>
-      {label}
-    </span>
   );
 }
