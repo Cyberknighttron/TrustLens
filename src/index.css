@@ -1,0 +1,362 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   TrustLens Design System Tokens — Cybersecurity Intelligence Platform
+   Tailwind CSS v4 CSS-First Configuration
+   ========================================================================== */
+
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-body: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@theme inline {
+  /* Surfaces (mapped to semantic variables so @media print overrides apply) */
+  --color-canvas: var(--bg-canvas);
+  --color-rail: var(--bg-rail);
+  --color-surface: var(--bg-surface);
+  --color-recessed: var(--bg-recessed);
+  --color-elevated: var(--bg-elevated);
+
+  /* Borders */
+  --color-subtle: var(--border-subtle);
+  --color-strong: var(--border-strong);
+
+  /* Text */
+  --color-ink: var(--text-primary);
+  --color-ink-secondary: var(--text-secondary);
+  --color-ink-muted: var(--text-muted);
+
+  /* Single Primary Interactive Accent: Steel Cobalt */
+  --color-cobalt: var(--accent-primary);
+  --color-cobalt-hover: var(--accent-hover);
+  --color-cobalt-text: var(--accent-text);
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+
+    /* Surface Hierarchy */
+    --bg-canvas: #090d16;
+    --bg-rail: #0d131f;
+    --bg-surface: #111827;
+    --bg-recessed: #0b111c;
+    --bg-elevated: #161f30;
+
+    /* Structural Borders */
+    --border-subtle: #1e293b;
+    --border-strong: #334155;
+
+    /* Text Hierarchy */
+    --text-primary: #f1f5f9;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+    --text-dim: #64748b;
+
+    /* Single Primary Interactive Accent: Steel Cobalt */
+    --accent-primary: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-ring: #3b82f6;
+    --accent-text: #60a5fa;
+    --accent-tint: rgba(59, 130, 246, 0.12);
+    --accent-border: rgba(59, 130, 246, 0.35);
+
+    /* Semantic Epistemic & Risk Tokens (Dark Workspace) */
+    --status-confirmed-fg: #34d399;
+    --status-confirmed-bg: rgba(16, 185, 129, 0.1);
+    --status-confirmed-border: rgba(16, 185, 129, 0.32);
+
+    --status-inferred-fg: #60a5fa;
+    --status-inferred-bg: rgba(59, 130, 246, 0.1);
+    --status-inferred-border: rgba(59, 130, 246, 0.32);
+
+    --status-unknown-fg: #fbbf24;
+    --status-unknown-bg: rgba(245, 158, 11, 0.1);
+    --status-unknown-border: rgba(245, 158, 11, 0.32);
+
+    --status-danger-fg: #fb7185;
+    --status-danger-bg: rgba(244, 63, 94, 0.1);
+    --status-danger-border: rgba(244, 63, 94, 0.32);
+
+    --status-neutral-fg: #cbd5e1;
+    --status-neutral-bg: rgba(148, 163, 184, 0.1);
+    --status-neutral-border: rgba(148, 163, 184, 0.28);
+
+    /* Radius & Spacing Reference */
+    --radius-panel: 0.5rem;
+    --radius-control: 0.375rem;
+    --radius-badge: 0.25rem;
+  }
+
+  body {
+    font-family: var(--font-body);
+    font-size: 0.875rem; /* 14px analytical body default */
+    line-height: 1.6;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-display);
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   Shared Surface Hierarchy, Focus & Semantic Badge Primitives
+   ========================================================================== */
+
+@layer components {
+  /* Level 1: Primary analytical panels */
+  .tl-panel {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-panel);
+  }
+
+  /* Level 2: Recessed data/subclaim/input panels */
+  .tl-recessed {
+    background-color: var(--bg-recessed);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+  }
+
+  /* Level 3: Flat content sections separated by hairline rule */
+  .tl-section-flat {
+    background-color: transparent;
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  /* Consistent keyboard focus indicator (high-contrast & Forced Colors safe) */
+  .tl-focus-ring:focus-visible {
+    outline: 2px solid var(--accent-ring);
+    outline-offset: 2px;
+  }
+
+  /* Epistemic & risk status badges (adaptive across screen dark mode & print) */
+  .tl-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    border-radius: var(--radius-badge);
+    border-width: 1px;
+    border-style: solid;
+    padding: 0.1875rem 0.5rem;
+    font-size: 0.6875rem; /* 11px */
+    line-height: 1.25;
+    font-weight: 500;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .tl-badge-confirmed {
+    color: var(--status-confirmed-fg);
+    background-color: var(--status-confirmed-bg);
+    border-color: var(--status-confirmed-border);
+  }
+
+  .tl-badge-inferred {
+    color: var(--status-inferred-fg);
+    background-color: var(--status-inferred-bg);
+    border-color: var(--status-inferred-border);
+  }
+
+  .tl-badge-unknown {
+    color: var(--status-unknown-fg);
+    background-color: var(--status-unknown-bg);
+    border-color: var(--status-unknown-border);
+  }
+
+  .tl-badge-danger {
+    color: var(--status-danger-fg);
+    background-color: var(--status-danger-bg);
+    border-color: var(--status-danger-border);
+  }
+
+  .tl-badge-neutral {
+    color: var(--status-neutral-fg);
+    background-color: var(--status-neutral-bg);
+    border-color: var(--status-neutral-border);
+  }
+
+  /* Notice / Callout banner with 3px left severity accent */
+  .tl-notice {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.625rem;
+    border-radius: var(--radius-control);
+    border-width: 1px;
+    border-style: solid;
+    border-left-width: 3px;
+    padding: 0.75rem 0.875rem;
+    font-size: 0.875rem;
+    line-height: 1.55;
+  }
+
+  .tl-notice-info {
+    color: var(--text-secondary);
+    background-color: var(--status-inferred-bg);
+    border-color: var(--status-inferred-border);
+    border-left-color: var(--accent-ring);
+  }
+
+  .tl-notice-warning {
+    color: var(--status-unknown-fg);
+    background-color: var(--status-unknown-bg);
+    border-color: var(--status-unknown-border);
+    border-left-color: var(--status-unknown-fg);
+  }
+
+  .tl-notice-danger {
+    color: var(--status-danger-fg);
+    background-color: var(--status-danger-bg);
+    border-color: var(--status-danger-border);
+    border-left-color: var(--status-danger-fg);
+  }
+
+  .tl-notice-neutral {
+    color: var(--text-secondary);
+    background-color: var(--status-neutral-bg);
+    border-color: var(--status-neutral-border);
+    border-left-color: var(--text-muted);
+  }
+}
+
+/* ==========================================================================
+   Reduced Motion Preferences
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse,
+  .animate-spin,
+  .animate-bounce {
+    animation: none !important;
+  }
+
+  .transition-transform,
+  .transition-all {
+    transition-property: color, background-color, border-color, opacity !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ==========================================================================
+   Print / PDF Export Stylesheet (High-Contrast Ink on White Paper)
+   ========================================================================== */
+
+@media print {
+  @page {
+    margin: 14mm;
+    size: A4 portrait;
+  }
+
+  :root {
+    color-scheme: light;
+
+    --bg-canvas: #ffffff;
+    --bg-rail: #ffffff;
+    --bg-surface: #ffffff;
+    --bg-recessed: #f8fafc;
+    --bg-elevated: #f1f5f9;
+    --border-subtle: #cbd5e1;
+    --border-strong: #94a3b8;
+    --text-primary: #0f172a;
+    --text-secondary: #1e293b;
+    --text-muted: #475569;
+    --text-dim: #475569;
+
+    --accent-primary: #1d4ed8;
+    --accent-hover: #1e40af;
+    --accent-ring: #1d4ed8;
+    --accent-text: #1e40af;
+
+    --status-confirmed-fg: #065f46;
+    --status-confirmed-bg: #ecfdf5;
+    --status-confirmed-border: #6ee7b7;
+
+    --status-inferred-fg: #1e40af;
+    --status-inferred-bg: #eff6ff;
+    --status-inferred-border: #93c5fd;
+
+    --status-unknown-fg: #92400e;
+    --status-unknown-bg: #fffbeb;
+    --status-unknown-border: #fcd34d;
+
+    --status-danger-fg: #9f1239;
+    --status-danger-bg: #fff1f2;
+    --status-danger-border: #fda4af;
+
+    --status-neutral-fg: #334155;
+    --status-neutral-bg: #f1f5f9;
+    --status-neutral-border: #cbd5e1;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-container {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .print-card,
+  .tl-panel,
+  .tl-recessed {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    break-inside: avoid;
+  }
+
+  .tl-recessed {
+    background: #f8fafc !important;
+  }
+
+  .print-muted {
+    color: #475569 !important;
+  }
+
+  .print-heading {
+    color: #0f172a !important;
+  }
+
+  .tl-badge {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
