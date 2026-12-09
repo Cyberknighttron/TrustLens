@@ -321,6 +321,13 @@ export function ClaimVerificationView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
+              {result.provenance === 'demo' && (
+                <span className="tl-badge tl-badge-inferred font-medium">
+                  {result.sourceMode === 'Demo Fallback Dataset'
+                    ? 'Live retrieval unavailable · fictional demo evidence used'
+                    : 'Demo dataset match — not real-world fact verification'}
+                </span>
+              )}
               <VerdictIndicator verdict={result.verdict} prefix="Claim Verdict" />
               <UncertaintyTag label={result.evidenceMatchStatus} prefix="Evidence Match" />
             </div>
