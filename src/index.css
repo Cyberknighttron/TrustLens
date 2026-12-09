@@ -38,7 +38,7 @@
   :root {
     color-scheme: dark;
 
-    /* Surface Hierarchy */
+    /* Surface Hierarchy (Dark - Default) */
     --bg-canvas: #090d16;
     --bg-rail: #0d131f;
     --bg-surface: #111827;
@@ -88,6 +88,52 @@
     --radius-panel: 0.5rem;
     --radius-control: 0.375rem;
     --radius-badge: 0.25rem;
+  }
+
+  /* Light Mode (for Reports, Demos, Printing) */
+  .light {
+    color-scheme: light;
+
+    --bg-canvas: #f8fafc;
+    --bg-rail: #ffffff;
+    --bg-surface: #ffffff;
+    --bg-recessed: #f1f5f9;
+    --bg-elevated: #e2e8f0;
+
+    --border-subtle: #e2e8f0;
+    --border-strong: #cbd5e1;
+
+    --text-primary: #0f172a;
+    --text-secondary: #1e293b;
+    --text-muted: #475569;
+    --text-dim: #64748b;
+
+    --accent-primary: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-ring: #3b82f6;
+    --accent-text: #2563eb;
+    --accent-tint: rgba(37, 99, 235, 0.1);
+    --accent-border: rgba(37, 99, 235, 0.25);
+
+    --status-confirmed-fg: #065f46;
+    --status-confirmed-bg: #ecfdf5;
+    --status-confirmed-border: #6ee7b7;
+
+    --status-inferred-fg: #1e40af;
+    --status-inferred-bg: #eff6ff;
+    --status-inferred-border: #93c5fd;
+
+    --status-unknown-fg: #92400e;
+    --status-unknown-bg: #fffbeb;
+    --status-unknown-border: #fcd34d;
+
+    --status-danger-fg: #9f1239;
+    --status-danger-bg: #fff1f2;
+    --status-danger-border: #fda4af;
+
+    --status-neutral-fg: #334155;
+    --status-neutral-bg: #f1f5f9;
+    --status-neutral-border: #cbd5e1;
   }
 
   body {
