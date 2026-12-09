@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FlaskConical, Menu, RotateCcw } from 'lucide-react';
+import { Menu, RotateCcw, Sun, Moon } from 'lucide-react';
 import { ClaimVerificationView } from './components/ClaimVerificationView';
 import { DashboardView } from './components/DashboardView';
 import { MethodologyView } from './components/MethodologyView';
@@ -7,18 +7,15 @@ import { PrivacyAssessmentView } from './components/PrivacyAssessmentView';
 import { NavSection, Sidebar } from './components/Sidebar';
 import { UnifiedReportView } from './components/UnifiedReportView';
 import { WhatIfView } from './components/WhatIfView';
-import { CLAIM_PRESETS, PRIVACY_FORM_PRESETS, SCHOLARSHIP_DEMO_SCENARIO } from './data/sampleDataset';
-import { analyzeClaimAgainstDemoDataset, analyzeClaimWithLiveFallback } from './engine/claimVerifier';
+import { CLAIM_PRESETS, PRIVACY_FORM_PRESETS } from './data/sampleDataset';
+import { analyzeClaimWithLiveFallback } from './engine/claimVerifier';
 import { analyzePrivacyText } from './engine/privacyAnalyzer';
 import { buildUnifiedReport } from './engine/reportBuilder';
 import { runWhatIfScenarios } from './engine/whatIfEngine';
 import { isDemoContentText } from './workspace/store';
 import {
-  AppMode,
-  DEMO_WORKSPACE_KEY,
   REAL_WORKSPACE_KEY,
   WorkspaceState,
-  emptyWorkspace,
   hasStoredWorkspace,
   loadWorkspace,
   metricRecords,
@@ -35,6 +32,7 @@ import {
   SensitivityLevel,
   UnifiedTrustLensReport,
 } from './types/trustlens';
+import { useTheme } from './context/ThemeContext';
 
 const SECTION_TITLES: Record<NavSection, string> = {
   dashboard: 'Dashboard Overview',
@@ -42,21 +40,8 @@ const SECTION_TITLES: Record<NavSection, string> = {
   privacy: 'Privacy Risk Assessment',
   whatif: 'What-If Analysis',
   report: 'Unified TrustLens Report',
-  methodology: 'Methodology & Sample Dataset',
+  methodology: 'Methodology',
 };
-
-function createInitialDemoBundle(): WorkspaceState {
-  // 1. Primary Fictional Scholarship Demo (Disputed + 5 PII categories)
-  const scholarshipClaim = analyzeClaimAgainstDemoDataset(SCHOLARSHIP_DEMO_SCENARIO.claimText);
-  const scholarshipPrivacy = analyzePrivacyText(SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText, 'demo');
-  const scholarshipWhatIf = runWhatIfScenarios({
-    detectedCategoryIds: scholarshipPrivacy.detectedCategories.map((c) => c.categoryId),
-    overallSensitivity: scholarshipPrivacy.overallSensitivity,
-    hasDeletionPolicyDisclosed: false,
-    claimAnalysis: scholarshipClaim,
-  });
-  const scholarshipReport = buildUnifiedReport({
-    title: SCHOLARSHIP_DEMO_SCENARIO.title,
     isDemoScenario: true,
     claimAnalysis: scholarshipClaim,
     privacyAnalysis: scholarshipPrivacy,
@@ -171,62 +156,33 @@ function computeSensitivityForCategories(ids: DataCategoryId[]): SensitivityLeve
 }
 
 export default function App() {
-  // Migrate before loading either workspace so the first render sees separated data.
-  const [realWorkspace, setRealWorkspace] = useState<WorkspaceState>(() => {
+  // Load workspace from localStorage
+  const [workspace, setWorkspace] = useState<WorkspaceState>(() => {
     migrateLegacyWorkspace();
     return loadWorkspace(REAL_WORKSPACE_KEY);
   });
-
-  // Mode always starts in Real Analysis; Demo Mode is explicitly entered.
-  // On reload the user returns to the Real workspace, which persists separately.
-  const [mode, setMode] = useState<AppMode>('real');
-  const [demoWorkspace, setDemoWorkspace] = useState<WorkspaceState | null>(() =>
-    hasStoredWorkspace(DEMO_WORKSPACE_KEY) ? loadWorkspace(DEMO_WORKSPACE_KEY) : null
-  );
 
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [archivedReport, setArchivedReport] = useState<UnifiedTrustLensReport | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [confirmingReset, setConfirmingReset] = useState(false);
 
-  const isDemoMode = mode === 'demo';
-
-  // Entering demo mode restores the persisted demo workspace, or seeds it once.
-  // Leaving demo mode returns to the real workspace exactly as it was left.
-  const workspace: WorkspaceState = useMemo(() => {
-    if (!isDemoMode) return realWorkspace;
-    return demoWorkspace ?? createInitialDemoBundle();
-  }, [isDemoMode, realWorkspace, demoWorkspace]);
+  const { theme, toggleTheme } = useTheme();
 
   const updateWorkspace = (patch: Partial<WorkspaceState>) => {
-    if (isDemoMode) {
-      setDemoWorkspace((prev) => ({ ...(prev ?? createInitialDemoBundle()), ...patch }));
-    } else {
-      setRealWorkspace((prev) => ({ ...prev, ...patch }));
-    }
+    setWorkspace((prev) => ({ ...prev, ...patch }));
   };
 
-  // Persist each workspace under its own key.
+  // Persist workspace to localStorage
   useEffect(() => {
-    if (!isDemoMode) saveWorkspace(REAL_WORKSPACE_KEY, realWorkspace);
-  }, [isDemoMode, realWorkspace]);
-
-  useEffect(() => {
-    if (isDemoMode && demoWorkspace) saveWorkspace(DEMO_WORKSPACE_KEY, demoWorkspace);
-  }, [isDemoMode, demoWorkspace]);
+    saveWorkspace(REAL_WORKSPACE_KEY, workspace);
+  }, [workspace]);
 
   useEffect(() => {
     if (!statusNotice) return;
     const timer = setTimeout(() => setStatusNotice(null), 3200);
     return () => clearTimeout(timer);
   }, [statusNotice]);
-
-  useEffect(() => {
-    if (!confirmingReset) return;
-    const timer = setTimeout(() => setConfirmingReset(false), 4000);
-    return () => clearTimeout(timer);
-  }, [confirmingReset]);
 
   const {
     claimInput,
@@ -259,23 +215,19 @@ export default function App() {
         }`
       : privacyResult
         ? 'TrustLens Privacy Risk Assessment Report'
-        : isDemoMode
-          ? 'TrustLens Demo Report'
-          : 'TrustLens Workspace Report';
+        : 'TrustLens Workspace Report';
 
-    const isDemo = isDemoMode || claimResult?.provenance === 'demo' || privacyResult?.provenance === 'demo' || isDemoContentText(claimResult?.input) || isDemoContentText(privacyInput);
+    const isDemo = claimResult?.provenance === 'demo' || privacyResult?.provenance === 'demo' || isDemoContentText(claimResult?.input) || isDemoContentText(privacyInput);
 
     return buildUnifiedReport({
       provenance: isDemo ? 'demo' : 'real_user',
-      title: isDemo && claimInput === SCHOLARSHIP_DEMO_SCENARIO.claimText
-        ? SCHOLARSHIP_DEMO_SCENARIO.title
-        : customTitle,
+      title: customTitle,
       isDemoScenario: isDemo,
       claimAnalysis: claimResult,
       privacyAnalysis: privacyResult,
       whatIfOutcomes,
     });
-  }, [claimResult, privacyResult, whatIfOutcomes, claimInput, privacyInput, isDemoMode]);
+  }, [claimResult, privacyResult, whatIfOutcomes, claimInput, privacyInput]);
 
   const appendReportToHistory = (
     nextClaim: ClaimAnalysisResult | null,
@@ -298,7 +250,7 @@ export default function App() {
         ? `Analysis: ${nextClaim.input.slice(0, 46)}${nextClaim.input.length > 46 ? '...' : ''}`
         : 'Privacy Notice Assessment');
 
-    const provenance: DataProvenance = isDemoFlag || isDemoMode || nextClaim?.provenance === 'demo' || nextPrivacy?.provenance === 'demo'
+    const provenance: DataProvenance = isDemoFlag || nextClaim?.provenance === 'demo' || nextPrivacy?.provenance === 'demo'
       ? 'demo'
       : 'real_user';
     const report = buildUnifiedReport({
@@ -329,7 +281,7 @@ export default function App() {
 
   const handleAnalyzeClaim = async (input: string, analysisMode: ClaimVerificationMode = 'auto') => {
     const analyzed = await analyzeClaimWithLiveFallback(input, analysisMode);
-    const res = isDemoMode ? { ...analyzed, provenance: 'demo' as const } : analyzed;
+    const res = analyzed;
     updateWorkspace({ claimResult: res });
     setArchivedReport(null);
     appendReportToHistory(
@@ -351,7 +303,7 @@ export default function App() {
   };
 
   const handleAnalyzePrivacy = (text: string) => {
-    const provenance: DataProvenance = isDemoMode || isDemoContentText(text) ? 'demo' : 'real_user';
+    const provenance: DataProvenance = isDemoContentText(text) ? 'demo' : 'real_user';
     const res = analyzePrivacyText(text, provenance);
     const detectedIds = res.detectedCategories.map((c) => c.categoryId);
     const hasDeletion = !res.missingDisclosures.some((d) =>
@@ -405,74 +357,6 @@ export default function App() {
   const handleRunScholarshipDemo = () => {
     const claimRes = analyzeClaimAgainstDemoDataset(SCHOLARSHIP_DEMO_SCENARIO.claimText);
     const privacyRes = analyzePrivacyText(SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText, 'demo');
-    const detectedIds = privacyRes.detectedCategories.map((c) => c.categoryId);
-    const outcomes = runWhatIfScenarios({
-      detectedCategoryIds: detectedIds,
-      overallSensitivity: privacyRes.overallSensitivity,
-      hasDeletionPolicyDisclosed: false,
-      claimAnalysis: claimRes,
-    });
-    const report = buildUnifiedReport({
-      title: SCHOLARSHIP_DEMO_SCENARIO.title,
-      provenance: 'demo',
-      isDemoScenario: true,
-      claimAnalysis: claimRes,
-      privacyAnalysis: privacyRes,
-      whatIfOutcomes: outcomes,
-    });
-    const record: AnalysisHistoryRecord = {
-      id: report.id,
-      title: report.title,
-      createdAt: report.generatedAt,
-      provenance: 'demo',
-      claimVerdict: claimRes.verdict,
-      privacyLevel: privacyRes.overallSensitivity,
-      detectedCategoryCount: detectedIds.length,
-      isDemo: true,
-      report,
-    };
-    const demoBase = demoWorkspace ?? createInitialDemoBundle();
-    setDemoWorkspace({
-      ...demoBase,
-      claimInput: SCHOLARSHIP_DEMO_SCENARIO.claimText,
-      privacyInput: SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText,
-      claimResult: claimRes,
-      privacyResult: privacyRes,
-      selectedCategories: detectedIds,
-      hasDeletionDisclosed: false,
-      history: [record, ...demoBase.history].slice(0, 12),
-    });
-    setMode('demo');
-    setArchivedReport(null);
-    setActiveSection('report');
-    setStatusNotice('Loaded Fictional Scholarship Demo (DEMO DATA) across all modules.');
-  };
-
-  const handleResetDemo = () => {
-    const fresh = createInitialDemoBundle();
-    // Reset regenerates only the demo workspace; the real workspace is untouched.
-    setDemoWorkspace(fresh);
-    setArchivedReport(null);
-    setConfirmingReset(false);
-    setActiveSection('dashboard');
-    setStatusNotice('Demo workspace reset to the initial sample state.');
-  };
-
-  const handleEnterDemoMode = () => {
-    if (!demoWorkspace) setDemoWorkspace(createInitialDemoBundle());
-    setMode('demo');
-    setArchivedReport(null);
-    setActiveSection('dashboard');
-    setStatusNotice('Demo Mode active — sample data only. Your real analyses are saved separately.');
-  };
-
-  const handleExitDemoMode = () => {
-    setMode('real');
-    setArchivedReport(null);
-    setActiveSection('dashboard');
-    setStatusNotice('Returned to Real Analysis. Your workspace is exactly as you left it.');
-  };
-
   const handleSaveCurrentReport = () => {
     appendReportToHistory(
       claimResult,
@@ -491,7 +375,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex bg-[#0B1120] text-slate-100">
+    <div className="min-h-screen flex bg-canvas text-ink">
       <Sidebar
         activeSection={activeSection}
         onSelectSection={(sec) => {
@@ -506,88 +390,37 @@ export default function App() {
 
       <div className="flex-1 flex flex-col min-w-0">
         {/* Clean Contextual Top Bar (Hidden when printing) */}
-        <header className="no-print sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-slate-800/90 bg-[#0B1120]/95 backdrop-blur-xs px-4 py-3 sm:px-6 lg:px-8">
+        <header className="no-print sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-strong bg-elevated/95 backdrop-blur-xs px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden rounded-lg border border-slate-800 bg-slate-900 p-2 text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+              className="lg:hidden rounded-lg border border-subtle bg-recessed p-2 text-muted hover:bg-elevated hover:text-ink transition-colors"
             >
               <Menu className="h-4 w-4" />
             </button>
 
             <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
-              <span className="font-medium text-slate-400 hidden sm:inline">TrustLens</span>
-              <span className="text-slate-600 hidden sm:inline" aria-hidden="true">
+              <span className="font-medium text-muted hidden sm:inline">TrustLens</span>
+              <span className="text-dim hidden sm:inline" aria-hidden="true">
                 /
               </span>
-              <span className="font-display font-semibold text-slate-100 truncate">
+              <span className="font-display font-semibold text-ink truncate">
                 {SECTION_TITLES[activeSection]}
               </span>
             </div>
-
-            {isDemoMode && (
-              <span
-                role="status"
-                className="ml-1 inline-flex shrink-0 items-center gap-1.5 rounded-full border border-violet-500/50 bg-violet-500/15 px-2.5 py-1 font-mono text-[11px] font-semibold text-violet-200"
-              >
-                <FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />
-                DEMO MODE
-              </span>
-            )}
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            {isDemoMode ? (
-              <>
-                {confirmingReset ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={handleResetDemo}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 transition-colors whitespace-nowrap"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span>Confirm Reset</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmingReset(false)}
-                      className="rounded-lg border border-slate-700 bg-slate-800/70 px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 transition-colors"
-                    >
-                      Cancel
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmingReset(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/70 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:text-white transition-colors whitespace-nowrap"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>Reset Demo</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={handleExitDemoMode}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-500 transition-colors whitespace-nowrap"
-                >
-                  <span>Return to Real Analysis</span>
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={handleEnterDemoMode}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/40 bg-violet-500/15 px-3 py-1.5 text-xs font-medium text-violet-200 hover:bg-violet-500/25 transition-colors whitespace-nowrap"
-              >
-                <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">Explore Demo</span>
-                <span className="sm:hidden">Demo</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="inline-flex items-center justify-center rounded-lg border border-subtle bg-recessed p-2 text-muted hover:bg-elevated hover:text-ink transition-colors"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
           </div>
         </header>
 
@@ -596,7 +429,7 @@ export default function App() {
           <div className="no-print px-4 pt-4 sm:px-6 lg:px-8">
             <div
               role="status"
-              className="mx-auto max-w-6xl rounded-lg border border-blue-500/30 bg-blue-500/10 px-4 py-2.5 text-xs font-medium text-blue-200"
+              className="mx-auto max-w-6xl rounded-lg border border-cobalt-border bg-accent-tint px-4 py-2.5 text-xs font-medium text-cobalt-text"
             >
               {statusNotice}
             </div>
@@ -609,7 +442,7 @@ export default function App() {
             {activeSection !== 'dashboard' && activeSection !== 'methodology' && (
               <nav
                 aria-label="Connected Analysis Workflow"
-                className="no-print grid grid-cols-2 gap-2 sm:grid-cols-4 rounded-xl border border-slate-800 bg-[#111A2E] p-2"
+                className="no-print grid grid-cols-2 gap-2 sm:grid-cols-4 rounded-xl border border-subtle bg-surface p-2"
               >
                 {[
                   {
@@ -650,18 +483,18 @@ export default function App() {
                       }}
                       className={`rounded-lg px-3 py-2 text-left transition-colors ${
                         isCurrent
-                          ? 'bg-blue-600/20 border border-blue-500/40'
-                          : 'border border-transparent hover:bg-slate-800/60'
+                          ? 'bg-blue-500/15 border border-blue-500/40'
+                          : 'border border-transparent hover:bg-elevated/60'
                       }`}
                     >
                       <p
                         className={`text-xs font-semibold truncate ${
-                          isCurrent ? 'text-blue-200' : 'text-slate-200'
+                          isCurrent ? 'text-blue-200' : 'text-secondary'
                         }`}
                       >
                         {stage.step}
                       </p>
-                      <p className="mt-0.5 font-mono text-[11px] text-slate-400 truncate tabular-nums">
+                      <p className="mt-0.5 font-mono text-[11px] text-muted truncate tabular-nums">
                         {stage.status}
                       </p>
                     </button>
@@ -672,12 +505,11 @@ export default function App() {
 
             {activeSection === 'dashboard' && (
               <DashboardView
-                history={metricRecords(history, mode)}
+                history={metricRecords(history, 'real')}
                 activeClaim={claimResult}
                 activePrivacy={privacyResult}
                 activeWhatIf={whatIfOutcomes}
                 onNavigate={setActiveSection}
-                onRunScholarshipDemo={handleRunScholarshipDemo}
                 onOpenReportFromHistory={handleOpenReportFromHistory}
               />
             )}
@@ -735,12 +567,11 @@ export default function App() {
                 isViewingArchived={archivedReport !== null}
                 onSaveToHistory={handleSaveCurrentReport}
                 onReturnToLiveWorkspace={() => setArchivedReport(null)}
-                onRunScholarshipDemo={handleRunScholarshipDemo}
               />
             )}
 
             {activeSection === 'methodology' && (
-              <MethodologyView onRunScholarshipDemo={handleRunScholarshipDemo} />
+              <MethodologyView />
             )}
           </div>
         </main>

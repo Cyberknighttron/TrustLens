@@ -36,20 +36,77 @@
 
 @layer base {
   :root {
+    /* Light mode (default) */
+    color-scheme: light;
+
+    /* Surface Hierarchy - Light */
+    --bg-canvas: #ffffff;
+    --bg-rail: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-recessed: #f1f5f9;
+    --bg-elevated: #e2e8f0;
+
+    /* Structural Borders - Light */
+    --border-subtle: #e2e8f0;
+    --border-strong: #cbd5e1;
+
+    /* Text Hierarchy - Light */
+    --text-primary: #0f172a;
+    --text-secondary: #1e293b;
+    --text-muted: #64748b;
+    --text-dim: #94a3b8;
+
+    /* Single Primary Interactive Accent: Steel Cobalt */
+    --accent-primary: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-ring: #3b82f6;
+    --accent-text: #3b82f6;
+    --accent-tint: rgba(59, 130, 246, 0.12);
+    --accent-border: rgba(59, 130, 246, 0.35);
+
+    /* Semantic Epistemic & Risk Tokens (Light Workspace) */
+    --status-confirmed-fg: #059669;
+    --status-confirmed-bg: #ecfdf5;
+    --status-confirmed-border: #a7f3d0;
+
+    --status-inferred-fg: #2563eb;
+    --status-inferred-bg: #eff6ff;
+    --status-inferred-border: #bfdbfe;
+
+    --status-unknown-fg: #d97706;
+    --status-unknown-bg: #fffbeb;
+    --status-unknown-border: #fde68a;
+
+    --status-danger-fg: #dc2626;
+    --status-danger-bg: #fef2f2;
+    --status-danger-border: #fecaca;
+
+    --status-neutral-fg: #475569;
+    --status-neutral-bg: #f1f5f9;
+    --status-neutral-border: #e2e8f0;
+
+    /* Radius & Spacing Reference */
+    --radius-panel: 0.5rem;
+    --radius-control: 0.375rem;
+    --radius-badge: 0.25rem;
+  }
+
+  /* Dark mode variables */
+  .dark {
     color-scheme: dark;
 
-    /* Surface Hierarchy */
+    /* Surface Hierarchy - Dark */
     --bg-canvas: #090d16;
     --bg-rail: #0d131f;
     --bg-surface: #111827;
     --bg-recessed: #0b111c;
     --bg-elevated: #161f30;
 
-    /* Structural Borders */
+    /* Structural Borders - Dark */
     --border-subtle: #1e293b;
     --border-strong: #334155;
 
-    /* Text Hierarchy */
+    /* Text Hierarchy - Dark */
     --text-primary: #f1f5f9;
     --text-secondary: #cbd5e1;
     --text-muted: #94a3b8;
@@ -83,12 +140,8 @@
     --status-neutral-fg: #cbd5e1;
     --status-neutral-bg: rgba(148, 163, 184, 0.1);
     --status-neutral-border: rgba(148, 163, 184, 0.28);
-
-    /* Radius & Spacing Reference */
-    --radius-panel: 0.5rem;
-    --radius-control: 0.375rem;
-    --radius-badge: 0.25rem;
   }
+}
 
   body {
     font-family: var(--font-body);

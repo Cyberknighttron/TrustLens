@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -9,6 +9,8 @@ import {
   Globe,
   RotateCcw,
   Search,
+  FileUp,
+  ChevronDown,
 } from 'lucide-react';
 import { CLAIM_PRESETS } from '../data/sampleDataset';
 import {
@@ -17,6 +19,7 @@ import {
   EvidenceRelevance,
 } from '../types/trustlens';
 import { UncertaintyTag, VerdictIndicator } from './UncertaintyTag';
+import { extractTextFromPDF, validatePDFFile } from '../utils/pdfExtractor';
 
 interface ClaimVerificationViewProps {
   inputValue: string;
@@ -66,13 +69,16 @@ export function ClaimVerificationView({
   const [isLoading, setIsLoading] = useState(false);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [verificationMode, setVerificationMode] = useState<ClaimVerificationMode>('auto');
+  const [showPresets, setShowPresets] = useState(false);
+  const [pdfInfo, setPdfInfo] = useState<{ fileName: string; pageCount: number; charCount: number } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const trimmed = inputValue.trim();
 
     if (!trimmed) {
-      setValidationError('Please enter a claim statement or paste a URL before clicking Analyze.');
+      setValidationError('Please enter a claim statement, paste a URL, or upload a PDF before clicking Analyze.');
       return;
     }
 
@@ -81,7 +87,6 @@ export function ClaimVerificationView({
       return;
     }
 
-    // If user typed something starting with http/https, verify basic URL structure
     if (/^https?:\/\//i.test(trimmed)) {
       try {
         const parsed = new URL(trimmed);
@@ -107,7 +112,9 @@ export function ClaimVerificationView({
   const handlePresetClick = async (presetText: string, forceMode?: ClaimVerificationMode) => {
     const modeToUse = forceMode ?? verificationMode;
     setValidationError(null);
+    setPdfInfo(null);
     onChangeInput(presetText);
+    setShowPresets(false);
     setIsLoading(true);
     try {
       await onAnalyzeClaim(presetText, modeToUse);
@@ -116,18 +123,75 @@ export function ClaimVerificationView({
     }
   };
 
+  const handleFileUpload = async (file: File) => {
+    const validation = validatePDFFile(file);
+    if (!validation.valid) {
+      setValidationError(validation.error!);
+      return;
+    }
+
+    setValidationError(null);
+    setIsLoading(true);
+    try {
+      const extracted = await extractTextFromPDF(file);
+      setPdfInfo({
+        fileName: extracted.fileName,
+        pageCount: extracted.pageCount,
+        charCount: extracted.charCount,
+      });
+      onChangeInput(extracted.text);
+      setShowPresets(false);
+    } catch (error) {
+      setValidationError('Failed to extract text from PDF. Please try a different file.');
+      console.error('PDF extraction error:', error);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      handleFileUpload(file);
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const file = e.dataTransfer.files[0];
+    if (file) {
+      handleFileUpload(file);
+    }
+  };
+
+  const clearPdfInfo = () => {
+    setPdfInfo(null);
+    if (!result) {
+      onClearClaim();
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Input Form */}
-      <section className="rounded-xl border border-slate-800 bg-[#111A2E] p-6">
+      <section className="rounded-xl border border-subtle bg-surface p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h1 className="font-display text-xl font-bold text-slate-100">
+            <h1 className="font-display text-xl font-bold text-ink">
               Claim &amp; URL Verification
             </h1>
-            <p className="mt-1 text-xs leading-relaxed text-slate-400">
+            <p className="mt-1 text-xs leading-relaxed text-muted">
               Queries free public evidence (Wikipedia &amp; DuckDuckGo summaries) with automatic fallback
-              to TrustLens&apos;s <span className="font-mono text-violet-300">DEMO DATA</span> dataset.
+              to TrustLens&apos;s sample dataset.
               Unmatched claims return <span className="font-medium text-amber-300">Inconclusive</span>.
             </p>
           </div>
@@ -135,7 +199,7 @@ export function ClaimVerificationView({
           <div
             role="group"
             aria-label="Evidence Source Mode"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/80 p-1 shrink-0 self-start sm:self-auto"
+            className="inline-flex items-center gap-1 rounded-lg border border-strong bg-recessed p-1 shrink-0 self-start sm:self-auto"
           >
             <button
               type="button"
@@ -143,11 +207,11 @@ export function ClaimVerificationView({
               onClick={() => setVerificationMode('auto')}
               className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                 verificationMode === 'auto'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-cobalt text-cobalt-text'
+                  : 'text-muted hover:text-ink'
               }`}
             >
-              Live + Demo Fallback
+              Live + Sample Fallback
             </button>
             <button
               type="button"
@@ -156,43 +220,102 @@ export function ClaimVerificationView({
               className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                 verificationMode === 'demo_only'
                   ? 'bg-violet-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
+                  : 'text-muted hover:text-ink'
               }`}
             >
-              Demo Dataset Only
+              Sample Dataset Only
             </button>
           </div>
         </div>
 
-        {/* Sample Presets */}
+        {/* Sample Presets Dropdown */}
         <div className="mt-5">
-          <p className="text-xs font-medium text-slate-400 mb-2">
-            Try sample scenarios (DEMO DATA &amp; Live Retrieval):
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {CLAIM_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                disabled={isLoading}
-                onClick={() =>
-                  handlePresetClick(
-                    preset.input,
-                    preset.badge === 'LIVE RETRIEVAL' ? 'auto' : verificationMode
-                  )
-                }
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-700/90 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-blue-500/50 hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap"
-              >
-                <span>{preset.label}</span>
-              </button>
-            ))}
+          <div className="relative">
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={() => setShowPresets(!showPresets)}
+              className="inline-flex items-center gap-2 w-full sm:w-auto rounded-lg border border-strong bg-recessed px-3 py-1.5 text-xs font-medium text-muted hover:bg-elevated transition-colors whitespace-nowrap"
+            >
+              <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Load Sample Case</span>
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showPresets ? 'rotate-180' : ''}`} aria-hidden="true" />
+            </button>
+
+            {showPresets && (
+              <div className="absolute top-full left-0 right-0 mt-1.5 z-10 rounded-lg border border-strong bg-surface p-2 shadow-lg">
+                <p className="px-2 py-1.5 text-xs font-medium text-muted">Sample Scenarios</p>
+                {CLAIM_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={isLoading}
+                    onClick={() =>
+                      handlePresetClick(
+                        preset.input,
+                        preset.badge === 'LIVE RETRIEVAL' ? 'auto' : verificationMode
+                      )
+                    }
+                    className="w-full inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium text-secondary hover:bg-elevated disabled:opacity-60 transition-colors whitespace-nowrap"
+                  >
+                    <span className="truncate">{preset.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
+        </div>
+
+        {/* PDF Upload Zone */}
+        <div
+          className="mt-5 rounded-lg border-2 border-dashed border-strong bg-recessed/50 p-4 transition-colors"
+          onDragOver={handleDragOver}
+          onDrop={handleDrop}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf"
+            onChange={handleFileSelect}
+            className="hidden"
+            id="pdf-upload-claim"
+          />
+          <label
+            htmlFor="pdf-upload-claim"
+            className="flex flex-col items-center gap-2 cursor-pointer"
+          >
+            <div className="flex items-center gap-2 text-muted">
+              <FileUp className="h-5 w-5" aria-hidden="true" />
+              <span className="text-sm font-medium">Drag &amp; drop a PDF</span>
+            </div>
+            <span className="text-xs text-dim">or click to browse (max 10MB)</span>
+            {pdfInfo && (
+              <div className="w-full mt-2 rounded border border-strong bg-surface px-3 py-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <FileText className="h-4 w-4 text-blue-400" aria-hidden="true" />
+                    <span className="text-xs font-medium text-ink truncate">{pdfInfo.fileName}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearPdfInfo}
+                    className="text-xs text-muted hover:text-rose-400 transition-colors"
+                  >
+                    Remove
+                  </button>
+                </div>
+                <p className="mt-1 text-[11px] text-muted">
+                  {pdfInfo.pageCount} page{pdfInfo.pageCount !== 1 ? 's' : ''} · {pdfInfo.charCount} characters extracted
+                </p>
+              </div>
+            )}
+          </label>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
-            <label htmlFor="claim-input" className="block text-xs font-medium text-slate-300 mb-1.5">
-              Claim Statement or Website URL
+            <label htmlFor="claim-input" className="block text-xs font-medium text-muted mb-1.5">
+              Claim Statement, Website URL, or Extracted PDF Text
             </label>
             <textarea
               id="claim-input"
@@ -202,10 +325,10 @@ export function ClaimVerificationView({
                 onChangeInput(e.target.value);
                 if (validationError) setValidationError(null);
               }}
-              placeholder="Enter a factual claim to retrieve public evidence (e.g. HTTPS encrypts browser traffic using TLS) or paste a DEMO DATA scenario..."
-              className="w-full rounded-lg border border-slate-700 bg-[#0B1120] px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              placeholder="Enter a factual claim to retrieve public evidence (e.g. HTTPS encrypts browser traffic using TLS) or paste extracted PDF text..."
+              className="w-full rounded-lg border border-strong bg-recessed px-3.5 py-2.5 text-sm text-ink placeholder:text-dim focus:border-cobalt focus:outline-none focus:ring-1 focus:ring-cobalt"
             />
-            <p className="mt-1.5 text-[11px] text-slate-400">
+            <p className="mt-1.5 text-[11px] text-muted">
               Live mode retrieves public Wikipedia &amp; DuckDuckGo summaries for claim keywords (it does not crawl arbitrary live web pages). Search snippets provide contextual evidence only and do not independently prove a claim.
             </p>
           </div>
@@ -231,7 +354,7 @@ export function ClaimVerificationView({
               <button
                 type="submit"
                 disabled={isLoading}
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-60 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-2 rounded-lg bg-cobalt px-4 py-2 text-sm font-semibold text-cobalt-text hover:bg-cobalt-hover disabled:opacity-60 transition-colors whitespace-nowrap"
               >
                 <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>
@@ -248,16 +371,17 @@ export function ClaimVerificationView({
                 disabled={isLoading}
                 onClick={() => {
                   setValidationError(null);
+                  setPdfInfo(null);
                   onClearClaim();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/60 px-3.5 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-60 transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-strong bg-recessed px-3.5 py-2 text-xs font-medium text-muted hover:bg-elevated hover:text-ink disabled:opacity-60 transition-colors whitespace-nowrap"
               >
                 <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>Clear</span>
               </button>
             </div>
 
-            <span className="font-mono text-xs text-slate-500 tabular-nums">
+            <span className="font-mono text-xs text-dim tabular-nums">
               {inputValue.trim().length} chars
             </span>
           </div>
@@ -269,38 +393,38 @@ export function ClaimVerificationView({
         <section
           aria-busy="true"
           aria-label="Analyzing claim"
-          className="rounded-xl border border-slate-800 bg-[#111A2E] p-6 space-y-4"
+          className="rounded-xl border border-subtle bg-surface p-6 space-y-4"
         >
           <div className="flex items-center justify-between">
-            <div className="h-5 w-48 rounded bg-slate-800 animate-pulse" />
-            <div className="h-6 w-28 rounded bg-slate-800 animate-pulse" />
+            <div className="h-5 w-48 rounded bg-elevated animate-pulse" />
+            <div className="h-6 w-28 rounded bg-elevated animate-pulse" />
           </div>
-          <div className="h-4 w-full rounded bg-slate-800 animate-pulse" />
-          <div className="h-4 w-3/4 rounded bg-slate-800 animate-pulse" />
-          <div className="h-24 w-full rounded-lg bg-slate-900/80 animate-pulse" />
+          <div className="h-4 w-full rounded bg-elevated animate-pulse" />
+          <div className="h-4 w-3/4 rounded bg-elevated animate-pulse" />
+          <div className="h-24 w-full rounded-lg bg-recessed animate-pulse" />
         </section>
       )}
 
       {/* Empty State */}
       {!isLoading && !result && (
-        <section className="rounded-xl border border-dashed border-slate-800 bg-[#0E1629] px-6 py-12 text-center">
-          <FileCheck2 className="mx-auto h-8 w-8 text-slate-500" aria-hidden="true" />
-          <h2 className="mt-3 font-display text-sm font-semibold text-slate-200">
+        <section className="rounded-xl border border-dashed border-strong bg-recessed px-6 py-12 text-center">
+          <FileCheck2 className="mx-auto h-8 w-8 text-dim" aria-hidden="true" />
+          <h2 className="mt-3 font-display text-sm font-semibold text-secondary">
             No Claim Analyzed Yet
           </h2>
-          <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-slate-400">
-            Enter a claim or URL above, or choose one of the presets to inspect how TrustLens retrieves
-            public evidence or falls back to the built-in DEMO DATA dataset.
+          <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted">
+            Enter a claim or URL above, upload a PDF, or choose a sample case to inspect how TrustLens retrieves
+            public evidence or falls back to the built-in sample dataset.
           </p>
         </section>
       )}
 
       {/* Verification Output */}
       {!isLoading && result && (
-        <section className="rounded-xl border border-slate-800 bg-[#111A2E] p-6 space-y-6">
-          <div className="flex flex-col gap-4 border-b border-slate-800 pb-5 sm:flex-row sm:items-start sm:justify-between">
+        <section className="rounded-xl border border-subtle bg-surface p-6 space-y-6">
+          <div className="flex flex-col gap-4 border-b border-subtle pb-5 sm:flex-row sm:items-start sm:justify-between">
             <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 font-mono">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted font-mono">
                 <span>{result.id}</span>
                 <span aria-hidden="true">·</span>
                 <span>Input Type: {result.inputType.toUpperCase()}</span>
@@ -315,7 +439,7 @@ export function ClaimVerificationView({
                   {result.sourceMode}
                 </span>
               </div>
-              <h2 className="font-display text-lg font-semibold text-slate-100">
+              <h2 className="font-display text-lg font-semibold text-ink">
                 Overall Claim Verification Result
               </h2>
             </div>
@@ -335,8 +459,8 @@ export function ClaimVerificationView({
 
           <div className="space-y-3">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="rounded-lg border border-slate-800/90 bg-[#0B1120] px-3.5 py-2.5">
-                <p className="text-[11px] font-medium text-slate-400">Evidence Source Mode</p>
+              <div className="rounded-lg border border-strong bg-recessed px-3.5 py-2.5">
+                <p className="text-[11px] font-medium text-muted">Evidence Source Mode</p>
                 <p
                   className={`mt-0.5 text-xs font-semibold ${
                     result.sourceMode === 'Live Evidence Retrieval'
@@ -347,26 +471,26 @@ export function ClaimVerificationView({
                   {result.sourceMode}
                 </p>
               </div>
-              <div className="rounded-lg border border-slate-800/90 bg-[#0B1120] px-3.5 py-2.5">
-                <p className="text-[11px] font-medium text-slate-400">Retrieval Status</p>
-                <p className="mt-0.5 text-xs text-slate-200">{result.retrievalStatus}</p>
+              <div className="rounded-lg border border-strong bg-recessed px-3.5 py-2.5">
+                <p className="text-[11px] font-medium text-muted">Retrieval Status</p>
+                <p className="mt-0.5 text-xs text-secondary">{result.retrievalStatus}</p>
               </div>
             </div>
 
             <div>
-              <p className="text-xs font-medium text-slate-400">Original Claim / URL</p>
-              <p className="mt-1 rounded-lg border border-slate-800/90 bg-[#0B1120] px-3.5 py-2.5 text-sm text-slate-200">
+              <p className="text-xs font-medium text-muted">Original Claim / URL</p>
+              <p className="mt-1 rounded-lg border border-strong bg-recessed px-3.5 py-2.5 text-sm text-secondary">
                 {result.input}
               </p>
             </div>
 
             <div>
-              <p className="text-xs font-medium text-slate-400">Overall Explanation</p>
-              <p className="mt-1 text-sm leading-relaxed text-slate-200">{result.explanation}</p>
+              <p className="text-xs font-medium text-muted">Overall Explanation</p>
+              <p className="mt-1 text-sm leading-relaxed text-secondary">{result.explanation}</p>
             </div>
 
-            <div className="rounded-lg border border-blue-500/20 bg-blue-500/5 px-4 py-3 text-xs leading-relaxed text-slate-300">
-              <span className="font-semibold text-blue-300">Verification Boundary: </span>
+            <div className="rounded-lg border border-cobalt-border bg-accent-tint px-4 py-3 text-xs leading-relaxed text-muted">
+              <span className="font-semibold text-cobalt-text">Verification Boundary: </span>
               {result.verificationBoundary}
             </div>
           </div>
@@ -374,10 +498,10 @@ export function ClaimVerificationView({
           {/* Decomposed Subclaims Section */}
           <div className="space-y-3 pt-2">
             <div className="flex items-center justify-between">
-              <h3 className="font-display text-sm font-semibold text-slate-100">
+              <h3 className="font-display text-sm font-semibold text-ink">
                 Extracted Subclaims &amp; Individual Evaluation
               </h3>
-              <span className="font-mono text-xs text-slate-400 tabular-nums">
+              <span className="font-mono text-xs text-muted tabular-nums">
                 {result.subclaims.length} {result.subclaims.length === 1 ? 'subclaim' : 'subclaims'}
               </span>
             </div>
@@ -386,12 +510,12 @@ export function ClaimVerificationView({
               {result.subclaims.map((sc) => (
                 <div
                   key={sc.id}
-                  className="rounded-lg border border-slate-800 bg-[#0B1120] p-4 space-y-3"
+                  className="rounded-lg border border-strong bg-recessed p-4 space-y-3"
                 >
                   <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                     <div className="space-y-1">
                       <span className="font-mono text-[11px] text-blue-300">{sc.id}</span>
-                      <p className="text-sm font-medium text-slate-100">{sc.text}</p>
+                      <p className="text-sm font-medium text-ink">{sc.text}</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <VerdictIndicator verdict={sc.verdict} />
@@ -399,20 +523,20 @@ export function ClaimVerificationView({
                     </div>
                   </div>
 
-                  <p className="text-xs leading-relaxed text-slate-300">{sc.explanation}</p>
+                  <p className="text-xs leading-relaxed text-secondary">{sc.explanation}</p>
 
                   {sc.evidenceMatches.length > 0 && (
-                    <div className="border-t border-slate-800/80 pt-2.5 space-y-2">
-                      <p className="text-[11px] font-medium text-slate-400">
+                    <div className="border-t border-strong pt-2.5 space-y-2">
+                      <p className="text-[11px] font-medium text-muted">
                         Evaluated Evidence for {sc.id}:
                       </p>
                       {sc.evidenceMatches.map((match) => (
                         <div
                           key={`${sc.id}-${match.evidence.id}`}
-                          className="rounded border border-slate-800/90 bg-[#111A2E]/70 px-3 py-2 text-xs space-y-1"
+                          className="rounded border border-strong bg-surface/70 px-3 py-2 text-xs space-y-1"
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-semibold text-slate-200">
+                            <span className="font-semibold text-ink">
                               {match.evidence.id} — {match.evidence.title}
                             </span>
                             <span
@@ -424,7 +548,7 @@ export function ClaimVerificationView({
                               {match.evidence.isDemoData ? 'DEMO DATA' : 'LIVE RETRIEVAL'}
                             </span>
                           </div>
-                          <p className="text-[11px] text-slate-400">{match.matchReason}</p>
+                          <p className="text-[11px] text-muted">{match.matchReason}</p>
                         </div>
                       ))}
                     </div>
@@ -443,7 +567,7 @@ export function ClaimVerificationView({
                 ) : (
                   <Database className="h-4 w-4 text-violet-400" aria-hidden="true" />
                 )}
-                <h3 className="font-display text-sm font-semibold text-slate-100">
+                <h3 className="font-display text-sm font-semibold text-ink">
                   {result.sourceMode === 'Live Evidence Retrieval'
                     ? 'Retrieved Public Evidence Records'
                     : 'Sample Evidence Records'}
@@ -457,12 +581,12 @@ export function ClaimVerificationView({
                 }`}
               >
                 {result.matchedEvidence.length}{' '}
-                {result.sourceMode === 'Live Evidence Retrieval' ? 'retrieved · LIVE' : 'matched · DEMO DATA'}
+                {result.sourceMode === 'Live Evidence Retrieval' ? 'retrieved · LIVE' : 'matched · SAMPLE DATA'}
               </span>
             </div>
 
             {result.matchedEvidence.length === 0 ? (
-              <div className="rounded-lg border border-slate-800 bg-[#0B1120] p-4 text-xs text-slate-400">
+              <div className="rounded-lg border border-strong bg-recessed p-4 text-xs text-muted">
                 {result.sourceMode === 'Live Evidence Retrieval' ? (
                   <>
                     Live public retrieval returned no sufficient sources for this query. Under
@@ -486,10 +610,10 @@ export function ClaimVerificationView({
                 {result.matchedEvidence.map((item) => (
                   <div
                     key={item.evidence.id}
-                    className="rounded-lg border border-slate-800 bg-[#0B1120] p-4 space-y-2"
+                    className="rounded-lg border border-strong bg-recessed p-4 space-y-2"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-slate-100">
+                      <span className="text-sm font-semibold text-ink">
                         {item.evidence.title}
                       </span>
                       <span
@@ -498,10 +622,10 @@ export function ClaimVerificationView({
                         )}`}
                       >
                         {getRelevanceLabel(item.relevance)} ·{' '}
-                        {item.evidence.isDemoData ? 'DEMO DATA' : 'LIVE RETRIEVAL'}
+                        {item.evidence.isDemoData ? 'SAMPLE DATA' : 'LIVE RETRIEVAL'}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 font-mono">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted font-mono">
                       <span>{item.evidence.id}</span>
                       <span aria-hidden="true">·</span>
                       <span>{item.evidence.sourceLabel}</span>
@@ -523,8 +647,8 @@ export function ClaimVerificationView({
                         </a>
                       </div>
                     )}
-                    <p className="text-xs leading-relaxed text-slate-300">{item.evidence.excerpt}</p>
-                    <p className="text-[11px] text-slate-400">{item.matchReason}</p>
+                    <p className="text-xs leading-relaxed text-secondary">{item.evidence.excerpt}</p>
+                    <p className="text-[11px] text-muted">{item.matchReason}</p>
                   </div>
                 ))}
               </div>
@@ -532,11 +656,11 @@ export function ClaimVerificationView({
           </div>
 
           {/* Workflow Continuation Actions */}
-          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-800 pt-4">
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-subtle pt-4">
             <button
               type="button"
               onClick={onGoToReport}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800/70 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 transition-colors whitespace-nowrap"
+              className="inline-flex items-center gap-2 rounded-lg border border-strong bg-recessed px-3.5 py-2 text-xs font-medium text-secondary hover:bg-elevated transition-colors whitespace-nowrap"
             >
               <FileText className="h-3.5 w-3.5" aria-hidden="true" />
               <span>View in Unified Report</span>
