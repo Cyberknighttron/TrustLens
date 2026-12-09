@@ -42,92 +42,6 @@ const SECTION_TITLES: Record<NavSection, string> = {
   report: 'Unified TrustLens Report',
   methodology: 'Methodology',
 };
-    isDemoScenario: true,
-    claimAnalysis: scholarshipClaim,
-    privacyAnalysis: scholarshipPrivacy,
-    whatIfOutcomes: scholarshipWhatIf,
-  });
-
-  // 2. Supported Community Grant Demo
-  const grantClaim = analyzeClaimAgainstDemoDataset(CLAIM_PRESETS[1].input);
-  const grantPrivacy = analyzePrivacyText(PRIVACY_FORM_PRESETS[2].text, 'demo');
-  const grantWhatIf = runWhatIfScenarios({
-    detectedCategoryIds: grantPrivacy.detectedCategories.map((c) => c.categoryId),
-    overallSensitivity: grantPrivacy.overallSensitivity,
-    hasDeletionPolicyDisclosed: true,
-    claimAnalysis: grantClaim,
-  });
-  const grantReport = buildUnifiedReport({
-    title: 'BrightFuture Community Grant Check (DEMO DATA)',
-    isDemoScenario: true,
-    claimAnalysis: grantClaim,
-    privacyAnalysis: grantPrivacy,
-    whatIfOutcomes: grantWhatIf,
-  });
-
-  // 3. Inconclusive Fellowship Demo
-  const fellowshipClaim = analyzeClaimAgainstDemoDataset(CLAIM_PRESETS[2].input);
-  const fellowshipPrivacy = analyzePrivacyText(PRIVACY_FORM_PRESETS[1].text, 'demo');
-  const fellowshipWhatIf = runWhatIfScenarios({
-    detectedCategoryIds: fellowshipPrivacy.detectedCategories.map((c) => c.categoryId),
-    overallSensitivity: fellowshipPrivacy.overallSensitivity,
-    hasDeletionPolicyDisclosed: false,
-    claimAnalysis: fellowshipClaim,
-  });
-  const fellowshipReport = buildUnifiedReport({
-    title: 'NovaTech Fellowship & Wallet Check (DEMO DATA)',
-    isDemoScenario: true,
-    claimAnalysis: fellowshipClaim,
-    privacyAnalysis: fellowshipPrivacy,
-    whatIfOutcomes: fellowshipWhatIf,
-  });
-
-  const initialHistory: AnalysisHistoryRecord[] = [
-    {
-      id: scholarshipReport.id,
-      title: scholarshipReport.title,
-      createdAt: scholarshipReport.generatedAt,
-      claimVerdict: scholarshipClaim.verdict,
-      privacyLevel: scholarshipPrivacy.overallSensitivity,
-      detectedCategoryCount: scholarshipPrivacy.detectedCategories.length,
-      provenance: 'demo',
-      isDemo: true,
-      report: scholarshipReport,
-    },
-    {
-      id: grantReport.id,
-      title: grantReport.title,
-      createdAt: grantReport.generatedAt,
-      claimVerdict: grantClaim.verdict,
-      privacyLevel: grantPrivacy.overallSensitivity,
-      detectedCategoryCount: grantPrivacy.detectedCategories.length,
-      provenance: 'demo',
-      isDemo: true,
-      report: grantReport,
-    },
-    {
-      id: fellowshipReport.id,
-      title: fellowshipReport.title,
-      createdAt: fellowshipReport.generatedAt,
-      claimVerdict: fellowshipClaim.verdict,
-      privacyLevel: grantPrivacy.overallSensitivity,
-      detectedCategoryCount: fellowshipPrivacy.detectedCategories.length,
-      provenance: 'demo',
-      isDemo: true,
-      report: fellowshipReport,
-    },
-  ];
-
-  return {
-    claimInput: SCHOLARSHIP_DEMO_SCENARIO.claimText,
-    privacyInput: SCHOLARSHIP_DEMO_SCENARIO.formAndNoticeText,
-    claimResult: scholarshipClaim,
-    privacyResult: scholarshipPrivacy,
-    selectedCategories: scholarshipPrivacy.detectedCategories.map((c) => c.categoryId),
-    hasDeletionDisclosed: false,
-    history: initialHistory,
-  };
-}
 
 function computeSensitivityForCategories(ids: DataCategoryId[]): SensitivityLevel {
   const weights: Record<DataCategoryId, number> = {
@@ -578,4 +492,5 @@ export default function App() {
       </div>
     </div>
   );
+} 
 }

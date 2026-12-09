@@ -9,29 +9,25 @@
   --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
   --font-body: "DM Sans", system-ui, -apple-system, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
-}
 
-@theme inline {
-  /* Surfaces (mapped to semantic variables so @media print overrides apply) */
   --color-canvas: var(--bg-canvas);
   --color-rail: var(--bg-rail);
   --color-surface: var(--bg-surface);
   --color-recessed: var(--bg-recessed);
   --color-elevated: var(--bg-elevated);
 
-  /* Borders */
   --color-subtle: var(--border-subtle);
   --color-strong: var(--border-strong);
 
-  /* Text */
   --color-ink: var(--text-primary);
   --color-ink-secondary: var(--text-secondary);
   --color-ink-muted: var(--text-muted);
 
-  /* Single Primary Interactive Accent: Steel Cobalt */
   --color-cobalt: var(--accent-primary);
   --color-cobalt-hover: var(--accent-hover);
   --color-cobalt-text: var(--accent-text);
+  --color-cobalt-border: var(--accent-border);
+  --color-accent-tint: var(--accent-tint);
 }
 
 @layer base {
@@ -141,7 +137,6 @@
     --status-neutral-bg: rgba(148, 163, 184, 0.1);
     --status-neutral-border: rgba(148, 163, 184, 0.28);
   }
-}
 
   body {
     font-family: var(--font-body);
